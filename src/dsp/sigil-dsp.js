@@ -141,6 +141,12 @@
      *   LATENT 1 = asleep on the first pass; only Evolve wakes it
      *   GATE   1 = moves only what the patch already has on (a column resting at exactly 0 is left there)
      * Each lane has two curves (A then B), `len` points each, normalised to −1…1, one point per `step` beats.
+     *
+     * EVOLUTION SETS. A table may hold `sets` sets of `n` lanes, one after another (lane s·n + j is lane j
+     * of set s, in `lanes` and in `curves` alike). Set 0 is the rite as written; each later pass plays one
+     * of the others (autoSetOf), so that each time the rite comes round its letters take hold of other
+     * parameters, or the same ones over other ranges. `evo` 0 in the table: motion does not evolve at all
+     * (every pass is set 0, as written, whatever Evolution says; the arrangement still gathers).
      */
     const AU = Object.freeze({ COL: 0, LO: 1, HI: 2, DEPTH: 3, GAIN: 4, MORPH: 5, SHIFT: 6, LATENT: 7, SEED: 8, GATE: 9 });
     const ASTRIDE = 12, LANES = 8;
@@ -192,6 +198,14 @@
      * second, all but settled by the fifth (0 · .58 · .82 · .93 · .97 …). After that only the wander moves.
      */
     const autoTrend = (pass) => (pass > 0 ? 1 - Math.pow(2, -pass / 0.8) : 0);
+
+    /**
+     * Which evolution set pass `pass` plays: set 0 on the first pass (and always, with one set or Evolution
+     * at zero); after it, sets 1 … sets−1 in turn, round and round. So no two passes in a row play the same.
+     */
+    const autoSetOf = (pass, sets, evolve) => (sets > 1 && pass > 0 && evolve > 0 ? 1 + ((pass - 1) % (sets - 1)) : 0);
+    /** The Evolution motion obeys: the patch's, or none where the table says motion is not to evolve. */
+    const autoEvolve = (au, evolve) => (au && au.evo === 0 ? 0 : evolve);
 
     /**
      * What a pass does to lane `j`: out[0] depth (column units, Motion applied), out[1] morph 0…1
@@ -1972,7 +1986,7 @@
         this.ev = new Float64Array(0); this.nEv = 0; this.sec = DEFAULT_PATCH; this.nSec = 1;
         this.blockTime = 0; this.onTransport = null; this.waveOff = 0;
         // motion (§5c): the lanes, this pass's scalars for each, and the row they are laid over
-        this.au = null; this.motion = 1; this.evolve = 0; this.pass0 = 0; this.auOn = false;
+        this.au = null; this.motion = 1; this.evolve = 0; this.pass0 = 0; this.auOn = false; this.auB = 0;   // auB: the first lane of this pass's set
         this.auD = new Float64Array(LANES); this.auM = new Float64Array(LANES); this.auS = new Float64Array(LANES);
         this.auT = new Float64Array(3); this.xr = new Float64Array(PSTRIDE); this.rowS = DEFAULT_PATCH;
         // master (§5d): the chain, each part's trim, the crushers' caps per section, and (offline) the probe
@@ -2037,10 +2051,12 @@
         const au = this.au;
         this.buildSet();
         this.auOn = false;
+        this.auB = 0;
         if (!au) return;
-        const p = this.pass + this.pass0, T = this.auT;
+        const p = this.pass + this.pass0, T = this.auT, E = autoEvolve(au, this.evolve);
+        this.auB = autoSetOf(p, au.sets, E) * au.n;
         for (let j = 0; j < au.n; j++) {
-          autoPass(au.lanes, j, p, this.motion, this.evolve, T);
+          autoPass(au.lanes, this.auB + j, p, this.motion, E, T);
           this.auD[j] = T[0]; this.auM[j] = T[1]; this.auS[j] = T[2];
           if (T[0] !== 0 || T[2] !== 0) this.auOn = true;
         }
@@ -2053,13 +2069,13 @@
       rowAt(beat) {
         const S = this.sec, pb = this.secBase(beat);
         if (!this.auOn) { this.rowS = S; return pb; }
-        const au = this.au, L = au.lanes, X = this.xr;
+        const au = this.au, L = au.lanes, X = this.xr, jb = this.auB;
         for (let i = 0; i < PSTRIDE; i++) X[i] = S[pb + i];
         for (let j = 0; j < au.n; j++) {
           const d = this.auD[j];
-          const off = (d !== 0 ? autoCurve(au.curves, au.len, au.step, j, beat, this.auM[j]) * d : 0) + this.auS[j];
+          const off = (d !== 0 ? autoCurve(au.curves, au.len, au.step, jb + j, beat, this.auM[j]) * d : 0) + this.auS[j];
           if (off === 0) continue;
-          const o = j * ASTRIDE, c = L[o + AU.COL] | 0;
+          const o = (jb + j) * ASTRIDE, c = L[o + AU.COL] | 0;
           if (L[o + AU.GATE] > 0 && X[c] === 0) continue;
           X[c] = autoApply(X[c], off, L[o + AU.LO], L[o + AU.HI]);
         }
@@ -2343,11 +2359,13 @@
         const lat = on && !M.stem ? M.lim.look : 0;
         if (lat !== this.lat) { this.lat = lat; this.dirtyT = true; }
       }
-      /** Install (or clear, with null) the automation table: { n, step, len, lanes, curves }. */
+      /** Install (or clear, with null) the automation table: { n, step, len, lanes, curves, sets (1), evo (1) }. */
       setAuto(a) {
-        const ok = a && a.n > 0 && a.len > 1 && a.step > 0 && a.lanes && a.curves
-          && a.lanes.length >= a.n * ASTRIDE && a.curves.length >= a.n * 2 * a.len;
-        this.au = ok ? { n: Math.min(a.n | 0, LANES), step: +a.step, len: a.len | 0, lanes: a.lanes, curves: a.curves } : null;
+        const sets = a && a.sets > 1 ? a.sets | 0 : 1;
+        const ok = a && a.n > 0 && a.n <= LANES && a.len > 1 && a.step > 0 && a.lanes && a.curves
+          && a.lanes.length >= sets * a.n * ASTRIDE && a.curves.length >= sets * a.n * 2 * a.len;
+        this.au = ok ? { n: a.n | 0, step: +a.step, len: a.len | 0, lanes: a.lanes, curves: a.curves, sets,
+          evo: a.evo === 0 || a.evo === false ? 0 : 1 } : null;
       }
       installCells(cells, data) {
         for (let i = 0; i < cells.length; i++) {
@@ -2762,7 +2780,7 @@
           const au = this.au;
           moved = new Array(au.n);
           for (let j = 0; j < au.n; j++) {
-            moved[j] = (this.auD[j] !== 0 ? autoCurve(au.curves, au.len, au.step, j, this.beat, this.auM[j]) * this.auD[j] : 0) + this.auS[j];
+            moved[j] = (this.auD[j] !== 0 ? autoCurve(au.curves, au.len, au.step, this.auB + j, this.beat, this.auM[j]) * this.auD[j] : 0) + this.auS[j];
           }
         }
         // The master chain's meters since the last tick: K-weighted energy out (the page turns it into LUFS),
@@ -2856,7 +2874,7 @@
     G.SigilDSP = Object.freeze({
       VERSION, BLOCK, TLEN, TLEN1, TIERS, NT, CELL, H, UPPER, FX, FY, NCELL,
       KIND, BUS, BUS_NAMES, BUS_DEFAULT, EV, STRIDE, PA, PSTRIDE, DEFAULT_PATCH,
-      AU, ASTRIDE, LANES, autoPass, autoCurve, autoApply, autoTrend, hash01, passSpan, beatsOf, locate,
+      AU, ASTRIDE, LANES, autoPass, autoCurve, autoApply, autoTrend, autoSetOf, autoEvolve, hash01, passSpan, beatsOf, locate,
       NINST, IST, registerVoice,
       // what an engine in another file needs of this one (sigil-voices.js)
       kit: Object.freeze({ sinAt, tabAt, svfSet, decayOf, coefOf, envStart, common, sat, clamp, NZ, TAU, BLOCK, TLEN, PA, PSTRIDE, EV, KIND, BUS }),

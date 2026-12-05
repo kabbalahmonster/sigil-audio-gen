@@ -38,7 +38,7 @@ const SigilPlan = (() => {
   const { EV, STRIDE, KIND, BUS, PA, PSTRIDE, AU, ASTRIDE } = D;
 
   const DEFAULTS = { tilt: 0, density: 1, kSub: 1, kPunch: 1, kDecay: 1, kTone: 0, sBody: 1, sSnap: 1, sTone: 1, hTone: 1, hDecay: 1,
-    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, finish: 0, fAmt: 1 };
+    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, mEvo: 1, finish: 0, fAmt: 1 };
   /** Mover (patch field) → the section column it moves. Only columns the core reads can be moved. */
   const LANE_COL = { wave: 'WAVE', layer: 'LAYER', sweep: 'SWEEP', drift: 'DRIFT', chorus: 'CHORUS', bright: 'BRIGHT',
     breath: 'BREATH', echo: 'ECHO', grit: 'GRIT', throat: 'THROAT', sub: 'SUB', drums: 'DRUMS', dRoom: 'DROOM', dBody: 'DBODY',
@@ -632,22 +632,28 @@ const SigilPlan = (() => {
   function motionTable(song, sigil, spec, DS) {
     if (typeof Motion === 'undefined' || !song.cfg) return null;
     // the arcade's movers are its own (its macros), dealt from a stream of their own: the cube's deal is untouched
-    const P = spec.P, t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false, arcade: !!arcadeOf(spec) });
+    // mEvo 0: the movers do not evolve (one set, and the core lets no Evolution reach them)
+    const P = spec.P, evo = num(P.mEvo, 1) !== 0;
+    const t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false, arcade: !!arcadeOf(spec), evo });
     if (!t.packed) {
-      const L = new Float64Array(t.n * ASTRIDE);
-      t.lanes.forEach((ln, j) => {
+      // every set, one after another: lane s·n + j is lane j of set s (the core's EVOLUTION SETS)
+      const L = new Float64Array(t.sets * t.n * ASTRIDE), C = new Float32Array(t.sets * t.n * 2 * t.len);
+      C.set(t.curves, 0); C.set(t.evoCurves, t.n * 2 * t.len);
+      t.all.flat().forEach((ln, j) => {
         const o = j * ASTRIDE;
         L[o + AU.COL] = PA[LANE_COL[ln.name]]; L[o + AU.LO] = ln.lo; L[o + AU.HI] = ln.hi;
         L[o + AU.DEPTH] = ln.resting ? 0 : ln.depth; L[o + AU.SHIFT] = ln.resting ? 0 : ln.shift * ln.depth;
         L[o + AU.GAIN] = ln.gain; L[o + AU.MORPH] = ln.morph;
         L[o + AU.LATENT] = ln.latent ? 1 : 0; L[o + AU.GATE] = ln.gate ? 1 : 0; L[o + AU.SEED] = ln.seed;
       });
-      t.packed = L;
+      t.packed = L; t.packedCurves = C;
     }
-    return { key: t.key, n: t.n, step: t.step, len: t.len, lanes: t.packed, curves: t.curves, meta: t.lanes };
+    // meta is the deal (set 0); metaSets every set, for the interface to show the one a pass plays (SigilDSP.autoSetOf)
+    return { key: t.key, n: t.n, step: t.step, len: t.len, lanes: t.packed, curves: t.packedCurves, sets: t.sets, evo: evo ? 1 : 0,
+      meta: t.lanes, metaSets: t.all };
   }
   /** What is sent: the numbers only. (Not transferred: the page keeps reading the same arrays.) */
-  const autoMsg = (a) => (a ? { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves } : null);
+  const autoMsg = (a) => (a ? { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves, sets: a.sets, evo: a.evo } : null);
 
   /**
    * The body the passes go round (05i Flow): { lo, hi } in beats, or null (every pass the whole rite). Only where asked for:

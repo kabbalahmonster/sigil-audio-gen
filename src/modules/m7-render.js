@@ -674,7 +674,7 @@ const Render = (() => {
     ui.evNote.textContent = S.passes === 1
       ? 'One pass is the rite as written: nothing has evolved yet. Two or more, and each pass is further on.'
       : E === 0 ? 'Evolution is at zero, so every pass is the first again.'
-      : `Pass 1 is the rite as written. Each pass after it is further evolved (the bars): the movers lean, turn and wander, and the arpeggio, the choir and the drone gather, as they do when the rite goes round on the stage.${fc.loop ? ' The passes flow: the opening is heard once, at the start, and the ending once, at the end; between them the body comes round again, with nothing fading, and the kit’s last bar of each pass turns into the next with a fill.' : ''}`;
+      : `Pass 1 is the rite as written. Each pass after it is further evolved (the bars): the letters take hold of other things to move (unless Motion says the movers are not to evolve), lean, turn and wander, and the arpeggio, the choir and the drone gather, as they do when the rite goes round on the stage.${fc.loop ? ' The passes flow: the opening is heard once, at the start, and the ending once, at the end; between them the body comes round again, with nothing fading, and the kit’s last bar of each pass turns into the next with a fill.' : ''}`;
 
     // where to
     for (const d of Deliver.DESTINATIONS) { ui.destBtn[d.id].setAttribute('aria-pressed', String(dest === d.id)); lock(ui.destBtn[d.id]); }

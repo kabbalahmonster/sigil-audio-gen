@@ -82,16 +82,18 @@ const SoundDesign = (() => {
     engine: ['eg', 0, 1],
     aDensity: ['as', 0, 1], aComplex: ['ac', 0, 1], aSwing: ['aw', 0, 1], aBright: ['ab', 0, 1], aFm: ['af', 0, 1],
     aPw: ['ap', 0.05, 0.5], aDrive: ['av', 0, 1], aDrums: ['ak', 0, 1], aDecay: ['ay', 0.25, 2], aArp: ['ar', 0, 6], aSpace: ['aq', 0, 1],
+    // motion (05d): 1 (the default) each pass of the rite gives the letters other things to move; 0 the movers never evolve
+    mEvo: ['me', 0, 1],
   };
   const INTEGER_FIELDS = new Set(['vowel', 'bits', 'hold', 'dBits', 'dHold', 'dTime', 'take', 'mVar', 'mMute', 'finish',
-    'pal', 'palOff', 'iLead', 'iAlt', 'iHarm', 'iBell', 'iBass', 'iArp', 'iPad', 'iDrone', 'iComp', 'iPerc', 'engine', 'aArp']);
+    'pal', 'palOff', 'iLead', 'iAlt', 'iHarm', 'iBell', 'iBass', 'iArp', 'iPad', 'iDrone', 'iComp', 'iPerc', 'engine', 'aArp', 'mEvo']);
   /**
    * Fields Mutate leaves alone: switches and indices, where a nudge is a different thing entirely;
    * and the kit's filter, which is a performance control (a nudge off centre takes the kick's sub away).
    */
   const FIXED_FIELDS = new Set(['bits', 'hold', 'voice', 'dBits', 'dHold', 'dTime', 'dFilter', 'take',
     'motion', 'evolve', 'mVar', 'mMute', 'finish', 'fAmt',
-    'pal', 'palOff', 'iLead', 'iAlt', 'iHarm', 'iBell', 'iBass', 'iArp', 'iPad', 'iDrone', 'iComp', 'iPerc', 'engine']);
+    'pal', 'palOff', 'iLead', 'iAlt', 'iHarm', 'iBell', 'iBass', 'iArp', 'iPad', 'iDrone', 'iComp', 'iPerc', 'engine', 'mEvo']);
   const VOICES = ['auto', 'vox', 'wave'];
   const clampTo = (x, a, b) => Math.min(b, Math.max(a, x));
 

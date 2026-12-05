@@ -599,7 +599,7 @@ const Mastering = (() => {
     };
     const text = (s) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); };
     bytes(job.events ? job.events.subarray(0, job.count * D.STRIDE) : null); bytes(job.sections); bytes(job.spectra); bytes(job.inst);
-    if (job.auto) { bytes(job.auto.lanes); bytes(job.auto.curves); text(`${job.auto.n}|${job.auto.step}|${job.auto.len}`); }
+    if (job.auto) { bytes(job.auto.lanes); bytes(job.auto.curves); text(`${job.auto.n}|${job.auto.step}|${job.auto.len}|${job.auto.sets || 1}|${job.auto.evo ?? 1}`); }
     if (job.reverb) { bytes(job.reverb.taps); text(`${job.reverb.rt60}|${job.reverb.damp}`); }
     const P = job.params || {};
     text(JSON.stringify([VERSION, D.VERSION, job.count, job.nSec, job.total, +(+job.bpm).toFixed(4), job.loop || 0, job.tilt, job.density,

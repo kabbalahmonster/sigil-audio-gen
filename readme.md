@@ -203,14 +203,14 @@ parameter and move it in time:
 | The letter's ring | How far: outer letters reach further |
 | The way its stroke turns round the wheel | The way the knob turns |
 | The pen, the breath, the phrase, the section, the rite | How it moves: nine gestures, every one a function of the beat (the pen's height and sway as it draws, the Charge ring's eight-beat breath, a swell per phrase, a climb per section, a gathering into each new section, a throw at each phrase's end…) |
-| The rite coming round again | **Evolution.** Pass 1 is the rite as written. After it each mover leans further, turns into a second gesture it was dealt, lets its resting point drift, and two more letters wake |
+| The rite coming round again | **Evolution.** Pass 1 is the rite as written. After it, each pass the letters **take hold of other things**: a third to a half of them move a different parameter, and every letter is given a new range (and often a new gesture), so no pass moves what the one before it moved. A letter may keep its parameter, but never over the same range. Within each pass every mover also leans further, turns into a second gesture it was dealt, lets its resting point drift, and two more letters wake. The table holds the deal and five evolutions of it (`Motion.evolutions`). Passes 2, 3, … play them in turn, round and round (`SigilDSP.autoSetOf`). **Evolve the movers** (in Motion, on by default) switches this off: the movers then move as written on every pass, and Evolution only gathers the arrangement |
 
 There is one table of movers and one reader of it. The worklet, every offline render
 job (full mix or stem) and the interface all ask the same pure function the same
 question, *what is mover j doing at this beat of this pass?*, so a knob's bead is not a
 picture of the automation but the automation itself, and a render moves exactly as the
-stage did. **Motion** (how far), **Evolution** (how much each pass differs) and the
-deal of movers are patch fields: saved per sigil, carried in a shared link.
+stage did. **Motion** (how far), **Evolution** (how much each pass differs), **Evolve the
+movers** (`mEvo`) and the deal of movers are patch fields: saved per sigil, carried in a shared link.
 
 **Flow.** A rite has an opening (the Invocation: a few bells and a drone), a body, and an ending (the
 Banishing: the line returns to silence, a last bell, the hall left to ring). Sung through whole, again and again, it
@@ -372,7 +372,7 @@ rite alone; with Shift held it draws a rite as well); the link then says which: 
 | **M8 Fusion** | Up to three desires on one wheel as counterpoint; partners weigh into harmony at passing-tone strength |
 | **M9 Live Lens** | Drag the wheel to transpose, double-tap to mirror — in real time, affecting melody, harmony, bass and arpeggios, and propagating to MIDI/audio export |
 | **M10 Hours & Moon** | Planetary hours (true sunrise equation if you share location), moon phase, optional attunement of mode/timbre/tempo/palette to the hour, and timed charging sessions |
-| **M19 Motion** | The movers, shown and steered. A row per mover (its letter, what it moves and how, a live meter, a switch to hold it still); `◀ motion ▶` for another deal; **Motion** 0–200 % and **Evolution** 0–100 %, which governs the live loop and the passes of a render alike. In Sound & Patch each moved knob wears its letter, a band for the span it travels and a bead that travels it; on the wheel a ray grows at each moving letter |
+| **M19 Motion** | The movers, shown and steered. A row per mover (its letter, what it moves and how, a live meter, a switch to hold it still); `◀ motion ▶` for another deal; **Motion** 0–200 % and **Evolution** 0–100 %, which governs the live loop and the passes of a render alike; **Evolve the movers** (on by default), which gives the letters other things to move each pass. The rows, knobs and rays show the set the pass you hear is playing. In Sound & Patch each moved knob wears its letter, a band for the span it travels and a bead that travels it; on the wheel a ray grows at each moving letter |
 | **M23 Palette** | Who plays the sigil: the world it was dealt and a chooser for the instrument of each part (lead, second voice, choir, bell, bass, arpeggio, pad, drone, chords, percussion), each with a button that plays its phrase in the song's key; `◀ palette ▶` for another deal; "the cube's own voices only" to go back to how a sigil always sounded. All of it is patch state: it is saved with the sound, carried in a shared link and rendered exactly as it is heard |
 | **M22 Rites** | Eighteen rites beside the Sevenfold (see *Rites* above): a **Rite** tab in the chooser, with where each form is from and how long it is; **By the sigil** lets the sigil draw its own. The rite travels in the link and the Grimoire as the fourth word of the working; the Form panel and the screen-reader description name it. Changing the rite during a performance begins it again (the form is what changed) |
 | **M21 Style & Element** | Nineteen styles and four elements laid over the mood (see *Mood × Style × Element* above), in one chooser on the invocation screen and in Tools: three tabs (M22 adds a fourth, the Rite), a line saying what the combination is, and **Cast lots** for a random three (with Shift held, a rite as well). The working travels in the link and the Grimoire as one word (`mood.style.element`, and `.rite` if it is not the Sevenfold); an element also recolours the wheel |
@@ -644,7 +644,8 @@ This is the most important rule in the project.
    is never touched: with no `score` listener its output is bit-for-bit what it was.
 
 6. Motion obeys it too. `Motion.deal` draws from `stream(hash, 'motion')` (or
-   `'motion:<n>'`) in a frozen order; `Motion.bake` draws nothing. What a mover does is
+   `'motion:<n>'`) in a frozen order, and `Motion.evolutions` from `'motion:evolve:<n>'`
+   (the arcade's from `'motion:arcade…'`); `Motion.bake` draws nothing. What a mover does is
    a pure function of (beat, pass) evaluated by `SigilDSP.autoPass` / `autoCurve` /
    `autoApply`, and **those three are the only place it is ever evaluated**: on the audio
    thread, in a render worker, and on the page. A note reads its patch at its own beat,

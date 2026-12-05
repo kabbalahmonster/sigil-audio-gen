@@ -34,6 +34,16 @@
                wake that were asleep. How much of this happens is `evolve`; how
                the numbers come out is in the DSP core (autoPass), because the
                core is what must agree with itself between a stage and a file.
+     EVOLUTIONS and each time round, the letters take hold of something else.
+               Besides the deal (set 0, the rite as written) the table holds
+               EVOLUTIONS − 1 more sets of movers (evolutions()): the same
+               letters, but in each set a third to a half of them take hold of
+               another parameter, and every letter is given a new range (and
+               often a new gesture). Overlap is allowed (a letter may keep its
+               parameter over another range) but no set is ever the one before
+               it. The passes after the first play sets 1, 2, … in turn, round
+               and round (DSP autoSetOf). `evo` false: one set, and the motion
+               does not evolve at all.
 
    WHAT THIS FILE PRODUCES is a table: two curves per mover on a sixteenth-note
    grid across the whole song, normalised to −1…1. The DSP core reads it; the
@@ -126,6 +136,9 @@ const Motion = (() => {
     throw: 'is thrown at the end of each phrase',
   };
   const SOURCES = Object.keys(GESTURE);
+
+  /** How many sets of movers a table holds: the deal, and the evolutions the passes after the first go round. */
+  const EVOLUTIONS = 6;
 
   /** How many letters move something on the first pass (3…6, by the length of the sigil), and how many more can wake. */
   const activeCount = (n) => clamp(Math.round(2.5 + n / 4), 3, 6);
@@ -225,6 +238,101 @@ const Motion = (() => {
     return lanes;
   }
 
+  /* ── §5d.1b EVOLVE: each time round, the letters take hold of something else ── */
+
+  const evolved = new Map();
+  const RING_REACH = [0.7, 1, 1.3];
+
+  /**
+   * The sets of movers the passes go round: [the deal, then EVOLUTIONS − 1 evolutions of it]. Each set
+   * has the same letters in the same places (so "hold" still holds a letter), and each is made from the
+   * one before it:
+   *   • a third to a half of the letters take hold of another parameter (one not moved in this set; in
+   *     a full set, the arcade's, two letters trade). The first two still take only parameters every
+   *     voice answers to (`lead`), as in the deal
+   *   • EVERY letter is given a new range: a letter that keeps its parameter reaches at least a quarter
+   *     of its depth further or less far than it did; and it turns to another of its gestures half the time
+   *   • its drift, lean and morph are dealt afresh
+   * The last set is also kept from being the first evolution again, since the passes go from it back to set 1.
+   * ⚠ THE ORDER OF DRAWS IS FROZEN, from a stream of its own: the deal itself never moves.
+   */
+  function evolutions(sigil, variant = 0, arcade = false) {
+    const set = arcade ? SETS.arcade : SETS.cube, { PARAMS, NAMES } = set;
+    const key = sigil.hex + ':' + (variant | 0) + (arcade ? ':a' : '');
+    if (evolved.has(key)) return evolved.get(key);
+
+    const base = deal(sigil, variant, arcade), n = base.length, nodes = sigil.nodes;
+    const R = stream(sigil.hash, `${set.tag}:evolve:${variant | 0}`);
+    const gritty = arcade || SoundDesign.derive(sigil.hash, 0).grit > 0;
+    const fits = (k, i) => (gritty || !PARAMS[k].gate) && (i >= 2 || !!PARAMS[k].lead);
+    const famOf = (ln) => FAMILY[CLASS[ln.letter] || 'fricative'];
+    const reach = (ln) => ln.depth / (PARAMS[ln.name].d * RING_REACH[ln.ring]);   // the range a lane was given, against its parameter's own
+
+    function once(prev, s) {
+      const names = prev.map((l) => l.name);
+      // which letters take hold of something else: a third to a half of them, in an order of the stream's
+      const order = names.map((_, i) => i);
+      for (let i = n - 1; i > 0; i--) { const j = R.int(0, i); [order[i], order[j]] = [order[j], order[i]]; }
+      const k = clamp(R.int(Math.ceil(n / 3), Math.ceil(n / 2)), 1, n);
+      for (const i of order.slice(0, k)) {
+        const free = NAMES.filter((x) => !names.includes(x) && fits(x, i));
+        if (free.length) {
+          const own = free.filter((x) => PARAMS[x].fam === famOf(prev[i]));
+          names[i] = R.pick(own.length && R.chance(0.5) ? own : free);
+        } else {
+          const with_ = order.filter((q) => q !== i && fits(names[q], i) && fits(names[i], q));
+          if (with_.length) { const q = R.pick(with_); [names[i], names[q]] = [names[q], names[i]]; }
+        }
+      }
+      // (a trade can undo a trade: then two letters past the first two trade, so the set is never the one before it)
+      if (names.every((x, i) => x === prev[i].name) && n >= 4) { const a = R.int(2, n - 1), b = 2 + ((a - 1) % (n - 2)); [names[a], names[b]] = [names[b], names[a]]; }
+
+      return prev.map((p0, j) => {
+        const name = names[j], Pm = PARAMS[name], moved = name !== p0.name, nd = nodes[p0.node];
+        // the range: anew; a letter that kept its parameter is sure to reach at least a quarter further or less far
+        const g0 = reach(p0);
+        let g = R.range(0.55, 1.6);
+        if (!moved && Math.abs(g - g0) < 0.25) g = g0 < 1.05 ? g0 + 0.35 : g0 - 0.35;
+        // the gesture: one that suits what it now moves; a letter that kept its parameter turns to another half the time
+        const steady = Pm.src.filter((x) => !UNIPOLAR.has(x) && x !== 'rite');
+        const choice = j < 2 && steady.length ? steady : Pm.src;
+        let src = R.weighted(choice, choice.map((_, q) => choice.length - q));
+        if (!moved && src !== p0.src && R.chance(0.5)) src = p0.src;
+        const rest = Pm.src.filter((x) => x !== src);
+        const srcB = rest.length ? R.pick(rest) : src;
+        const nx = nodes[mod(p0.node + 1, nodes.length)];
+        const turn = mod(nx.slot - nd.slot, SLOTS) <= SLOTS / 2 ? 1 : -1;
+        const sign = UNIPOLAR.has(src) ? 1 : R.chance(0.5) ? turn : -turn;
+        const signB = UNIPOLAR.has(srcB) ? 1 : srcB === src ? -sign : sign;
+        const ln = {
+          ...p0, name, label: Pm.label, fam: Pm.fam, own: Pm.fam === famOf(p0),
+          src, srcB, sign, signB,
+          depth: Pm.d * RING_REACH[p0.ring] * g, lo: Pm.lo, hi: Pm.hi,
+          gain: R.range(0.5, 1.2), morph: R.range(0.5, 1),
+          shift: R.range(0.8, 1.6) * (R.chance(0.5) ? 1 : -1),
+          gate: !!Pm.gate, kit: !!Pm.kit,
+          seed: (R.float() * 4294967296) | 0, evo: s,
+        };
+        delete ln.view;
+        if (Pm.view) ln.view = Pm.view;
+        return ln;
+      });
+    }
+
+    const sets = [base];
+    for (let s = 1; s < EVOLUTIONS; s++) {
+      let next = once(sets[s - 1], s);
+      // the passes go from the last set back to the first evolution: those two must differ in what they move too
+      if (s === EVOLUTIONS - 1 && s > 1) {
+        for (let t = 0; t < 8 && next.every((l, j) => l.name === sets[1][j].name); t++) next = once(sets[s - 1], s);
+      }
+      sets.push(next);
+    }
+    if (evolved.size > 64) evolved.clear();
+    evolved.set(key, sets);
+    return sets;
+  }
+
   /* ── §5d.2 GESTURES: every one a function of the beat ──────────────────── */
 
   /** Where the pen is at `beat` of phrase `ph`, in the unit frame, exactly as §7 draws it. */
@@ -293,30 +401,41 @@ const Motion = (() => {
   /**
    * The automation table for a song.
    * @param {object} o  { variant (0…99), mute (bitmask of movers at rest), kit (false = the kit's FX are bypassed),
-   *                      arcade (true = the arcade plays: its own movers) }
-   * @returns {{ key, n, step, len, lanes: object[], curves: Float32Array }}
-   *   curves holds, for mover j, curve A at [2j·len, (2j+1)·len) and curve B after it.
+   *                      arcade (true = the arcade plays: its own movers),
+   *                      evo (false = motion does not evolve: the deal alone, every pass) }
+   * @returns {{ key, n, step, len, lanes: object[], curves: Float32Array, sets, evo, all: object[][], evoCurves: Float32Array }}
+   *   curves holds, for mover j, curve A at [2j·len, (2j+1)·len) and curve B after it. `lanes` and `curves`
+   *   are the deal (set 0); `all` is every set (all[0] is `lanes`), and evoCurves the curves of sets 1… in
+   *   the same layout, set after set.
    */
   function bake(song, sigil, o = {}) {
-    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false, arcade = !!o.arcade;
-    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}${arcade ? '|a' : ''}`;
+    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false, arcade = !!o.arcade, evo = o.evo !== false;
+    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}${arcade ? '|a' : ''}${evo ? '' : '|still'}`;
     let per = baked.get(song.cfg);
     if (!per) baked.set(song.cfg, (per = new Map()));
     if (per.has(key)) return per.get(key);
 
-    const lanes = deal(sigil, variant, arcade).map((ln, j) => {
+    // a letter held still is held in every set (it is the letter that is held, whatever it has hold of)
+    const dress = (set) => set.map((ln, j) => {
       const muted = !!(mute & (1 << j)), resting = muted || (ln.kit && !kit);
       return { ...ln, index: j, muted, resting, why: muted ? 'held still' : ln.kit && !kit ? 'the kit’s FX are bypassed' : '' };
     });
+    const all = (evo ? evolutions(sigil, variant, arcade) : [deal(sigil, variant, arcade)]).map(dress), lanes = all[0], n = lanes.length;
     const len = Math.ceil(song.total / STEP) + 2;
-    const G = gestures(song, sigil, len), curves = new Float32Array(lanes.length * 2 * len);
-    lanes.forEach((ln, j) => {
-      if (ln.resting) return;                              // a mover at rest is a flat line: it adds nothing
-      const A = G[ln.src], B = G[ln.srcB], a0 = 2 * j * len, b0 = a0 + len;
-      for (let g = 0; g < len; g++) { curves[a0 + g] = A[g] * ln.sign; curves[b0 + g] = B[g] * ln.signB; }
-    });
+    const G = gestures(song, sigil, len);
+    const curvesOf = (set) => {
+      const curves = new Float32Array(n * 2 * len);
+      set.forEach((ln, j) => {
+        if (ln.resting) return;                              // a mover at rest is a flat line: it adds nothing
+        const A = G[ln.src], B = G[ln.srcB], a0 = 2 * j * len, b0 = a0 + len;
+        for (let g = 0; g < len; g++) { curves[a0 + g] = A[g] * ln.sign; curves[b0 + g] = B[g] * ln.signB; }
+      });
+      return curves;
+    };
+    const curves = curvesOf(lanes), evoCurves = new Float32Array((all.length - 1) * n * 2 * len);
+    for (let s = 1; s < all.length; s++) evoCurves.set(curvesOf(all[s]), (s - 1) * n * 2 * len);
 
-    const table = { key, n: lanes.length, step: STEP, len, lanes, curves };
+    const table = { key, n, step: STEP, len, lanes, curves, sets: all.length, evo, all, evoCurves };
     if (per.size > 8) per.clear();
     per.set(key, table);
     return table;
@@ -335,7 +454,7 @@ const Motion = (() => {
     };
   }
 
-  return { STEP, PARAMS, NAMES, ARCADE_PARAMS, SOURCES, GESTURE, UNIPOLAR, LATENT, activeCount, deal, gestures, bake, describe, toKnob };
+  return { STEP, PARAMS, NAMES, ARCADE_PARAMS, SOURCES, GESTURE, UNIPOLAR, LATENT, EVOLUTIONS, activeCount, deal, evolutions, gestures, bake, describe, toKnob };
 })();
 
 if (typeof window !== 'undefined') window.Motion = Motion;

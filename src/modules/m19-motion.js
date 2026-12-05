@@ -23,13 +23,21 @@
                and a switch to hold it still
        wheel   a ray at each moving letter, as long as its mover is far along
 
-   WHAT IS STEERED (all four are patch fields, so they are saved per sigil,
+   EVOLUTIONS. Each pass after the first plays another set of movers (05d
+   evolutions(), chosen by the core's own SigilDSP.autoSetOf): the same letters,
+   taking hold of other things or the same over other ranges. Everything here
+   shows the set the AUDIBLE pass plays (engine.moverSet), so the rows, the
+   knobs and the rays change with it as each pass begins.
+
+   WHAT IS STEERED (all five are patch fields, so they are saved per sigil,
    travel in a shared link, and apply identically to a render)
      motion   how far the movers move (0 = nothing moves)
      evolve   how much each pass of the rite differs from the one before, on
               the stage and across the passes of a render alike
+     mEvo     whether Evolution reaches the movers (1, the default: each pass
+              gives the letters other things to move; 0: they move as written)
      mVar     which deal of movers (0 = the sigil's own)
-     mMute    which movers are held still
+     mMute    which movers (letters) are held still, in every set
    ══════════════════════════════════════════════════════════════════════════ */
 
 const MotionPanel = (() => {
@@ -50,11 +58,11 @@ const MotionPanel = (() => {
 
   /* ── What the movers are doing, this pass ────────────────────────────── */
 
-  const st = { key: '', who: '', pass: -1, si: -1, sig: '', span: [], rest: [], marked: new Set(), now: null };
+  const st = { key: '', who: '', pass: -1, si: -1, set: 0, jb: 0, meta: [], sig: '', span: [], rest: [], marked: new Set(), now: null };
   const { AU, ASTRIDE, PSTRIDE } = SigilDSP;
 
-  /** The resting value of mover j's column in section si: what the engine's own table holds. */
-  const baseOf = (eng, j, si) => eng.sections[si * PSTRIDE + (eng.auto.lanes[j * ASTRIDE + AU.COL] | 0)];
+  /** The resting value of mover j's column (in the set whose first lane is jb) in section si: what the engine's own table holds. */
+  const baseOf = (eng, jb, j, si) => eng.sections[si * PSTRIDE + (eng.auto.lanes[(jb + j) * ASTRIDE + AU.COL] | 0)];
 
   /**
    * The span each mover travels in this pass and this section, as VALUES of its column: found by
@@ -63,15 +71,16 @@ const MotionPanel = (() => {
    */
   function spans(eng, pass, si) {
     const a = eng.auto, T = new Float64Array(3), out = [], sec = app.song.sections[si];
+    const { jb, meta, evolve } = eng.moverSet(pass);
     const g0 = Math.max(0, Math.floor(sec.start / a.step)), g1 = Math.min(a.len - 1, Math.ceil(sec.end / a.step));
     for (let j = 0; j < a.n; j++) {
-      const ln = a.meta[j], base = baseOf(eng, j, si);
-      SigilDSP.autoPass(a.lanes, j, pass, eng.params.motion ?? 1, eng.params.evolve ?? 0, T);
+      const ln = meta[j], base = baseOf(eng, jb, j, si);
+      SigilDSP.autoPass(a.lanes, jb + j, pass, eng.params.motion ?? 1, evolve, T);
       let lo = base, hi = base;
       if (T[0] !== 0 || T[2] !== 0) {
         lo = Infinity; hi = -Infinity;
         for (let g = g0; g <= g1; g++) {
-          const c = T[0] !== 0 ? SigilDSP.autoCurve(a.curves, a.len, a.step, j, g * a.step, T[1]) : 0;
+          const c = T[0] !== 0 ? SigilDSP.autoCurve(a.curves, a.len, a.step, jb + j, g * a.step, T[1]) : 0;
           const v = SigilDSP.autoApply(base, c * T[0] + T[2], ln.lo, ln.hi);
           if (v < lo) lo = v; if (v > hi) hi = v;
         }
@@ -86,7 +95,8 @@ const MotionPanel = (() => {
     if (ln.resting) return ln.why;
     if (ln.gate && sp && sp.base === 0) return `${ln.label} is off in this patch`;
     if (sp && sp.depth === 0 && sp.shift === 0) {
-      return ln.latent ? 'asleep: it wakes as the rite repeats' : 'Motion is at zero';
+      const P = patch();
+      return ln.latent ? (P && P.mEvo === 0 ? 'asleep: the movers are not evolving' : 'asleep: it wakes as the rite repeats') : 'Motion is at zero';
     }
     return '';
   }
@@ -98,24 +108,25 @@ const MotionPanel = (() => {
       if (st.key) { undress(); st.key = ''; st.who = ''; st.sig = ''; st.pass = -1; st.si = -1; st.now = null; renderRows(); showPass(); renderMeta(); }
       return;
     }
-    const pass = eng.passNow(), si = sectionIndexAt(app.song, eng.beatNow());
+    const pass = eng.passNow(), si = sectionIndexAt(app.song, eng.beatNow()), ms = eng.moverSet(pass);
     // The section table is resent on every knob move, so its values for this section are part of the signature.
-    const sig = `${eng.auto.key}|${pass}|${si}|${eng.params.motion}|${eng.params.evolve}|${eng.auto.meta.map((_, j) => baseOf(eng, j, si)).join(',')}`;
+    const sig = `${eng.auto.key}|${pass}|${si}|${eng.params.motion}|${eng.params.evolve}|${ms.set}|${ms.meta.map((_, j) => baseOf(eng, ms.jb, j, si)).join(',')}`;
     if (!force && sig === st.sig) return;
-    // The rows are rebuilt only when the movers themselves are different ones (a new sigil or deal).
-    // Holding one still changes the table but not who is in it, and must not take the focus away.
-    const who = eng.auto.meta.map((l) => l.name + l.letter).join(' ');
+    // The rows are rebuilt only when the movers themselves are different ones (a new sigil or deal, or a pass that
+    // plays another set). Holding one still changes the table but not who is in it, and must not take the focus away.
+    const who = ms.meta.map((l) => l.name + l.letter).join(' ');
     const newSong = eng.auto.key.split('|')[0] !== st.key.split('|')[0];
     const newTable = who !== st.who, newPass = pass !== st.pass && st.pass >= 0 && !newSong;
-    st.key = eng.auto.key; st.who = who; st.sig = sig; st.pass = pass; st.si = si;
+    const before = st.meta;
+    st.key = eng.auto.key; st.who = who; st.sig = sig; st.pass = pass; st.si = si; st.set = ms.set; st.jb = ms.jb; st.meta = ms.meta;
     st.span = spans(eng, pass, si);
-    st.rest = eng.auto.meta.map((ln, j) => restingWhy(ln, st.span[j]));
+    st.rest = st.meta.map((ln, j) => restingWhy(ln, st.span[j]));
 
     if (hasKnobs) {
-      const names = new Set(eng.auto.meta.map((l) => l.name));
+      const names = new Set(st.meta.map((l) => l.name));
       for (const nm of st.marked) if (!names.has(nm)) SoundUI.mark(nm, null);
       st.marked = names;
-      eng.auto.meta.forEach((ln, j) => {
+      st.meta.forEach((ln, j) => {
         const d = Motion.describe(ln), why = st.rest[j];
         SoundUI.mark(ln.name, { letter: ln.letter, what: d.what, who: d.who, resting: !!why, why });
       });
@@ -124,7 +135,9 @@ const MotionPanel = (() => {
     showPass();
     if (newPass) {
       renderMeta();
-      UI.announce(pass > 0 ? `The rite begins again: pass ${pass + 1}.` : 'The rite begins again.');
+      // what the letters have taken hold of this time round, if it is not what they had
+      const took = st.meta.filter((l, j) => !l.latent && before[j] && before[j].name !== l.name).map((l) => `${l.letter} takes ${l.label}`);
+      UI.announce((pass > 0 ? `The rite begins again: pass ${pass + 1}.` : 'The rite begins again.') + (took.length ? ` ${took.join(', ')}.` : ''));
     }
   }
 
@@ -136,7 +149,7 @@ const MotionPanel = (() => {
   /* ── Every frame: read the movers once, and move what can be seen ────── */
 
   let det = null, rows = [], passLbl = null, listEl = null, varLbl = null, varInfo = null;
-  let motionRow = null, evolveRow = null, prevBtn = null, nextBtn = null, freeBtn = null, raysBox = null;
+  let motionRow = null, evolveRow = null, prevBtn = null, nextBtn = null, freeBtn = null, raysBox = null, evoBox = null;
 
   const panelOpen = () => {
     const dr = document.getElementById('drawer');
@@ -149,7 +162,7 @@ const MotionPanel = (() => {
     if (eng.passNow() !== st.pass || eng.auto.key !== st.key || sectionIndexAt(app.song, F.beat) !== st.si) sync();
     st.now = eng.motionNow();                       // one reading per frame, shared by the knobs, the rows and the wheel
     const still = reduced(), knobs = hasKnobs && SoundUI.visible(), list = panelOpen();
-    const meta = eng.auto.meta;
+    const meta = st.meta;
     for (let j = 0; j < meta.length; j++) {
       const ln = meta[j], sp = st.span[j], m = st.now[j];
       if (!sp || !m) continue;
@@ -172,7 +185,7 @@ const MotionPanel = (() => {
   Hooks.on('drawPlaying', ({ r, F, T, lines }) => {
     const eng = live();
     if (!S.rays || !eng || !st.now || app.charging) return;      // Charge is the sigil alone
-    const meta = eng.auto.meta;
+    const meta = st.meta;
     for (let j = 0; j < meta.length; j++) {
       const m = st.now[j];
       if (!m || st.rest[j] || m.u === undefined) continue;
@@ -206,7 +219,7 @@ const MotionPanel = (() => {
     if (P.mMute) Sound.unset('mMute');
     setField('mVar', n, 0);
     const eng = live();
-    if (eng) UI.announce(`Motion ${n}: ${eng.auto.meta.filter((l) => !l.latent).map((l) => l.label).join(', ')} move.`);
+    if (eng) UI.announce(`Motion ${n}: ${eng.moverSet().meta.filter((l) => !l.latent).map((l) => l.label).join(', ')} move.`);
   }
 
   function hold(j) {
@@ -221,16 +234,18 @@ const MotionPanel = (() => {
     if (!passLbl) return;
     const eng = live();
     if (!eng) { passLbl.textContent = 'Cast a sigil to see what moves.'; return; }
-    const p = st.pass, ev = eng.params.evolve ?? 0;
+    const p = st.pass, ev = eng.params.evolve ?? 0, P = patch(), still = P && P.mEvo === 0;
     const grown = Math.round(SigilDSP.autoTrend(p) * ev * 100);
     passLbl.textContent = p <= 0 ? 'pass 1 · the rite as written'
-      : ev > 0 ? `pass ${p + 1} · ${grown}% evolved` : `pass ${p + 1} · Evolution is at zero, so it is the first again`;
+      : ev <= 0 ? `pass ${p + 1} · Evolution is at zero, so it is the first again`
+      : still ? `pass ${p + 1} · ${grown}% evolved · the movers as written`
+      : `pass ${p + 1} · ${grown}% evolved · the letters’ evolution ${st.set}`;
   }
 
   function updateRows() {
     const eng = live();
     if (!eng) return;
-    eng.auto.meta.forEach((ln, j) => {
+    st.meta.forEach((ln, j) => {
       const row = rows[j];
       if (!row) return;
       const d = Motion.describe(ln), why = st.rest[j] || '';
@@ -239,7 +254,7 @@ const MotionPanel = (() => {
       row.holdBtn.setAttribute('aria-pressed', String(!!ln.muted));
       row.holdBtn.textContent = ln.muted ? 'held' : 'hold';
     });
-    if (freeBtn) freeBtn.disabled = !eng.auto.meta.some((l) => l.muted);
+    if (freeBtn) freeBtn.disabled = !st.meta.some((l) => l.muted);
   }
 
   function renderRows() {
@@ -249,9 +264,10 @@ const MotionPanel = (() => {
     const eng = live(), P = patch();
     prevBtn.disabled = nextBtn.disabled = !eng;
     if (!eng) { varLbl.textContent = 'cast to move'; varInfo.textContent = ''; if (freeBtn) freeBtn.disabled = true; return; }
-    const meta = eng.auto.meta, active = meta.filter((l) => !l.latent).length, asleep = meta.length - active;
+    const meta = st.meta, active = meta.filter((l) => !l.latent).length, asleep = meta.length - active;
     varLbl.textContent = `motion ${P ? P.mVar | 0 : 0}`;
-    varInfo.textContent = `${active} letters move the sound` + (asleep ? ` · ${asleep} more wake as the rite repeats` : '');
+    varInfo.textContent = `${active} letters move the sound` + (asleep ? ` · ${asleep} more wake as the rite repeats` : '')
+      + (P && P.mEvo === 0 ? '' : ' · each pass they take hold of other things');
     meta.forEach((ln, j) => {
       const d = Motion.describe(ln);
       const bead = h('i');
@@ -277,7 +293,8 @@ const MotionPanel = (() => {
     const P = patch();
     motionRow.set(P ? P.motion ?? 1 : 1);
     evolveRow.set(P ? P.evolve ?? 0.5 : 0.5);
-    motionRow.input.disabled = evolveRow.input.disabled = !P || !app.sigil;
+    motionRow.input.disabled = evolveRow.input.disabled = evoBox.input.disabled = !P || !app.sigil;
+    evoBox.input.checked = !P || P.mEvo !== 0;
     raysBox.input.checked = S.rays;
     if (varLbl && P && live()) varLbl.textContent = `motion ${P.mVar | 0}`;
   }
@@ -309,6 +326,9 @@ const MotionPanel = (() => {
       title: 'How much each pass of the rite differs from the one before: on the stage as it loops, and across the passes of a render',
       onInput: (v) => setField('evolve', v, 0.5) });
 
+    evoBox = UI.check({ label: 'Evolve the movers', checked: true,
+      title: 'Each pass of the rite, the letters take hold of other things to move, or the same over other ranges. Off: they move as written on every pass (Evolution still gathers the arrangement)',
+      onChange: (v) => setField('mEvo', v ? 1 : 0, 1) });
     varLbl = h('output', { class: 'mo-lbl', 'aria-live': 'off' });
     varInfo = UI.note(''); varInfo.classList.add('mo-info');
     prevBtn = UI.button('◀ motion', () => step(-1), { title: 'Another deal of movers for this sigil', 'aria-label': 'Previous motion' });
@@ -320,8 +340,8 @@ const MotionPanel = (() => {
       onChange: (v) => { S.rays = v; save(); } });
 
     el.append(
-      UI.note('The sigil’s letters move the knobs, in time with the pen. Liquids move the wave, fricatives the air, nasals the body, plosives the kit. Each time the rite comes round they move a little differently. A render, whole or in stems, moves exactly as the stage does.'),
-      passLbl, motionRow, evolveRow,
+      UI.note('The sigil’s letters move the knobs, in time with the pen. Liquids move the wave, fricatives the air, nasals the body, plosives the kit. Each time the rite comes round the letters take hold of other things, or the same over other ranges. A render, whole or in stems, moves exactly as the stage does.'),
+      passLbl, motionRow, evolveRow, evoBox,
       h('div', { class: 'sgrow mo-var' }, prevBtn, varLbl, nextBtn),
       varInfo, listEl,
       h('div', { class: 'sgrow' }, freeBtn),

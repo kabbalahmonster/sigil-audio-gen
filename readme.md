@@ -319,6 +319,13 @@ The sigil writes the notes; a **palette** decides who plays them (`05j-palette.j
   **swing**, **lead brightness**, **FM depth**, **pulse width**, **bass drive**, **drum density** (the backbone ↔ every empty
   sixteenth ticked), **noise decay**, **arpeggio rate** (1/8 to 1/64) and **space**.
 
+**Motion in the arcade.** The letters move the arcade's own sound macros instead of the cube's knobs: **FM depth** and
+**pulse width** (flow), **brightness** and **space** (air), **bass drive** (body) and **noise decay** (strike), dealt from
+a stream of their own (`Motion.deal(sigil, variant, true)`), so the cube's deal never changes. Up to four are awake and two
+more wake as the rite repeats. Those macros sit in the section row (`PA.AFM`, `APW`, `ADRIVE`, `ADECAY`, plus `BRIGHT` and
+`ECHO`), and the channels read them at the start of each note, so a mover is heard note by note, both on stage and in a
+render. The arcade's knobs wear the same letter, band and bead that the cube's do, and the Motion panel lists them.
+
 The engine and the macros are patch fields: saved per sigil, carried in a shared link and a patch code, rendered and mastered
 exactly as heard. A sigil this device has never tuned opens in the engine last chosen. The rearrangement is stateless noise
 keyed by where a note falls (more complexity adds notes, it never re-deals the ones that stay), and with the cube chosen the

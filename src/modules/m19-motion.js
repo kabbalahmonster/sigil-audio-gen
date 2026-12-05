@@ -16,7 +16,9 @@
      is using, the Sound arc included; it is not a sketch of it. There is no
      second model of the automation to drift out of step.
        knobs   m12 dresses the knob a letter has hold of: its letter, the band
-               it travels this pass, and a bead travelling it (SoundUI.mark/bead)
+               it travels this pass, and a bead travelling it (SoundUI.mark/bead).
+               With the arcade playing, the movers are its own (05d ARCADE_PARAMS)
+               and it is the arcade's macro knobs that are dressed
        panel   one row per mover: the letter, what it moves and how, a meter,
                and a switch to hold it still
        wheel   a ray at each moving letter, as long as its mover is far along
@@ -156,7 +158,8 @@ const MotionPanel = (() => {
       const v = still ? (sp.lo + sp.hi) / 2 : SigilDSP.autoApply(sp.base, m.off, ln.lo, ln.hi), w = sp.hi - sp.lo;
       m.value = v;
       m.u = w > 1e-9 ? clamp((v - sp.lo) / w, 0, 1) : 0.5;     // how far along its travel, 0…1
-      if (knobs) SoundUI.bead(ln.name, v, sp.lo, sp.hi);
+      // (in the knob's own units: the arcade's Space is held in the section row as the echo it sends)
+      if (knobs) SoundUI.bead(ln.name, Motion.toKnob(ln, v), Motion.toKnob(ln, sp.lo), Motion.toKnob(ln, sp.hi));
       if (list && rows[j]) {
         const px = Math.round(m.u * 480) / 10;
         if (rows[j].px !== px) { rows[j].px = px; rows[j].bead.style.transform = `translateX(${px}px)`; }

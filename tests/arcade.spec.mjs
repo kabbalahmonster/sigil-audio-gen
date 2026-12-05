@@ -134,14 +134,33 @@
      const br = J(`(() => { const a = rowsOf('KRSTVM', { engine: 1, aBright: 0.1 }), b = rowsOf('KRSTVM', { engine: 1, aBright: 0.9 }), P = SigilDSP.PA, S = SigilDSP.PSTRIDE;
        return [a.sections[P.BRIGHT], b.sections[P.BRIGHT], a.sections[P.CHORUS], a.sections[P.GRIT]]; })()`);
      ok(br[0] < br[1] && br[2] === 0 && br[3] === 0, `lead brightness is the section’s BRIGHT (${br[0].toFixed(2)} → ${br[1].toFixed(2)}), with none of the cube’s chorus or crusher`);
-     const fmd = (v) => J(`rowsOf('KRSTVM', { engine: 1, aFm: ${v} }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_FM && x[E.BUS] === B.lead)[E.P1]`);
-     ok(fmd(0) < fmd(1), `FM depth is the modulator’s index (${fmd(0).toFixed(2)} → ${fmd(1).toFixed(2)})`);
-     const pw = J(`[0.1, 0.5].map((v) => rowsOf('KRSTVM', { engine: 1, aPw: v }).rows.find((x) => x[E.BUS] === B.bass)[E.P0])`);
-     ok(pw[0] === 0.1 && pw[1] === 0.5, 'pulse width is the bass’s width');
-     const pwArp = J(`rowsOf('KRSTVM', { engine: 1, aPw: 0.125 }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_ARP)[E.P4]`);
-     ok(pwArp === 0.125, 'and the chord channel’s');
-     const drv = J(`[0, 1].map((v) => rowsOf('KRSTVM', { engine: 1, aDrive: v }).rows.find((x) => x[E.BUS] === B.bass)[E.P1])`);
-     ok(drv[0] === 0 && drv[1] === 1, 'bass drive is the bass’s drive');
+     /* FM depth, pulse width, bass drive and noise decay live in the section row (so the movers can move them): the rows defer to it,
+        and a channel reads it at the note's start. voiceOf(row, section) is the voice a row starts over that section. */
+     run(`globalThis.voiceOf = (r, over) => {
+       const D = SigilDSP, E0 = new Float64Array(D.STRIDE); E0.set(r); E0[0] = 0; E0[E.DUR] = 1;
+       const sections = new Float64Array(D.PSTRIDE); sections.set(D.DEFAULT_PATCH); for (const k in over) sections[D.PA[k]] = over[k];
+       const c = new D.Core(44100, { warm: false, voices: 8 });
+       c.command({ type: 'plan', events: E0, count: 1, sections, nSec: 1, total: 8, bpm: 120, passes: 1 }); c.command({ type: 'play', beat: 0, pass: 0 });
+       const bl = new Float32Array(128), br = new Float32Array(128); c.blockTime = 0; c.process(bl, br, 128);
+       const v = c.voices.find((x) => x.active); return { p: Array.from(v.p.slice(0, 10)), dk: Array.from(v.dk.slice(0, 2)) }; };`);
+     const lead = (over) => J(`rowsOf('KRSTVM', { engine: 1, ...${JSON.stringify(over)} }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_FM && x[E.BUS] === B.lead)`);
+     const sec = (over, col) => J(`rowsOf('KRSTVM', { engine: 1, ...${JSON.stringify(over)} }).sections[SigilDSP.PA.${col}]`);
+     ok(sec({ aFm: 0.2 }, 'AFM') === 0.2 && sec({ aFm: 0.9 }, 'AFM') === 0.9 && lead({ aFm: 0 })[J('E.P1')] === lead({ aFm: 1 })[J('E.P1')],
+       'FM depth is the section’s AFM, and a lead row holds only its own share of it');
+     const fmi = J(`[0, 1].map((v) => voiceOf(${JSON.stringify(lead({}))}, { AFM: v }).p[0])`);
+     ok(fmi[0] < fmi[1], `and the FM channel’s index follows it at the note’s start (${fmi[0].toFixed(2)} → ${fmi[1].toFixed(2)})`);
+     const bass = J(`rowsOf('KRSTVM', { engine: 1 }).rows.find((x) => x[E.BUS] === B.bass)`);
+     ok(sec({ aPw: 0.1 }, 'APW') === 0.1 && sec({ aPw: 0.5 }, 'APW') === 0.5 && bass[J('E.P0')] < 0, 'pulse width is the section’s APW, and the bass row defers to it');
+     const pw = J(`[0.1, 0.5].map((v) => voiceOf(${JSON.stringify(bass)}, { APW: v }).p[0])`);
+     ok(pw[0] === 0.1 && pw[1] === 0.5, 'the bass plays at the section’s width');
+     const arpRow = J(`rowsOf('KRSTVM', { engine: 1 }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_ARP)`);
+     const pwArp = J(`voiceOf(${JSON.stringify(arpRow)}, { APW: 0.125 }).p[1]`);
+     ok(arpRow[J('E.P4')] < 0 && pwArp === 0.125, 'and so does the chord channel');
+     ok(sec({ aDrive: 0 }, 'ADRIVE') === 0 && sec({ aDrive: 1 }, 'ADRIVE') === 1 && bass[J('E.P1')] < 0, 'bass drive is the section’s ADRIVE, and the bass row defers to it');
+     const drv = J(`[0, 1].map((v) => voiceOf(${JSON.stringify(bass)}, { ADRIVE: v }).p[3])`);
+     ok(Math.abs(drv[0] - 0.6) < 1e-9 && Math.abs(drv[1] - 5) < 1e-9, 'the bass is driven as the section says');
+     const drone = J(`rowsOf('KRSTVM', { engine: 1 }).rows.find((x) => x[E.BUS] === B.drone)`);
+     ok(!drone || (drone[J('E.P0')] === 0.5 && drone[J('E.P1')] === 0), 'the drone keeps its own square, undriven pulse');
 
      // drum density
      const drums = (v) => count({ aDrums: v }, '(x[E.KIND] & 255) === K.ARC_NOISE && x[E.BUS] === B.drums');
@@ -153,8 +172,10 @@
      ok(back[0] === back[1], 'and even at none, every downbeat kick is kept');
 
      // noise decay
-     const nd = J(`[0.5, 2].map((v) => rowsOf('KRSTVM', { engine: 1, aDecay: v }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_NOISE && x[E.BUS] === B.drums)[E.P1])`);
-     ok(Math.abs(nd[1] / nd[0] - 4) < 1e-9, 'noise decay scales every stroke of the noise channel');
+     const snare = J(`rowsOf('KRSTVM', { engine: 1 }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_NOISE && x[E.BUS] === B.drums)`);
+     ok(sec({ aDecay: 0.5 }, 'ADECAY') === 0.5 && sec({ aDecay: 2 }, 'ADECAY') === 2, 'noise decay is the section’s ADECAY');
+     const nd = J(`[0.5, 2].map((v) => Math.log(voiceOf(${JSON.stringify(snare)}, { ADECAY: v }).dk[0]))`);
+     ok(Math.abs(nd[0] / nd[1] - 4) < 1e-6, 'and it scales every stroke of the noise channel', JSON.stringify(nd));
 
      // arpeggio rate
      const ar = J(`[0, 6].map((v) => rowsOf('KRSTVM', { engine: 1, aArp: v }).rows.find((x) => (x[E.KIND] & 255) === K.ARC_ARP && x[E.BUS] === B.pad)[E.P3])`);
@@ -174,6 +195,42 @@
      ok(twice, 'the same macros make the same rows');
      const field = J(`(() => { const s = songOf('PLNGR'), sig = s.sig; const lo = Arcade.arrange(s.song.events, s.song, sig, { aDrums: 0.8 }).filter((e) => e.tick).map((e) => e.beat), hi = new Set(Arcade.arrange(s.song.events, s.song, sig, { aDrums: 1 }).filter((e) => e.tick).map((e) => e.beat)); return lo.every((b) => hi.has(b)) && hi.size > lo.length; })()`);
      ok(field, 'more drum density adds strokes and never re-deals the ones that were there');
+   });
+
+   /* ═══════════════════════════════════════════════════════════════════════
+      3b · THE LETTERS MOVE THE MACHINE
+      ═══════════════════════════════════════════════════════════════════════ */
+   group('§3b · in the arcade the letters move the arcade’s own macros', () => {
+     const names = J('Object.keys(Motion.ARCADE_PARAMS)');
+     const deals = J(`(() => { const out = []; for (const w of ${JSON.stringify(WORDS)}) for (let v = 0; v < 24; v++) { const d = Motion.deal(buildSigil(w), v, true); out.push({ names: d.map((l) => l.name), awake: d.filter((l) => !l.latent).length }); } return out; })()`);
+     ok(deals.every((d) => d.names.every((n) => names.includes(n)) && new Set(d.names).size === d.names.length && d.awake >= 3 && d.awake <= 4),
+       `every deal, every variation: three or four of the arcade’s macros awake, none twice (${deals[0].names.join(', ')})`);
+     ok(deals.every((d) => ['aBright', 'aFm'].some((n) => d.names.slice(0, 2).includes(n))), 'and the first two always include its brightness or its FM depth');
+     const cubeSame = J(`(() => { const s = buildSigil('KRSTVM'); return JSON.stringify(Motion.deal(s, 0)) === JSON.stringify(Motion.deal(s, 0, false)) && Motion.deal(s, 0).every((l) => Motion.PARAMS[l.name]); })()`);
+     ok(cubeSame, 'the cube’s deal is its own, as it was');
+     const tbl = J(`(() => { const r = rowsOf('KRSTVM', { engine: 1 }), a = r.p.auto, D = SigilDSP, col = {};
+       for (const [k, v] of Object.entries(D.PA)) col[v] = k;
+       return { names: a.meta.map((l) => l.name), cols: a.meta.map((_, j) => col[a.lanes[j * D.ASTRIDE + D.AU.COL]]) }; })()`);
+     ok(tbl.names.every((n) => names.includes(n)) && tbl.cols.every((c) => ['BRIGHT', 'AFM', 'APW', 'ADRIVE', 'ADECAY', 'ECHO'].includes(c)),
+       `an arcade song’s lanes move the columns its channels read (${tbl.cols.join(', ')})`);
+     const cubeTbl = J(`rowsOf('KRSTVM').p.auto.meta.every((l) => Motion.PARAMS[l.name])`);
+     ok(cubeTbl, 'and a cube song’s are the cube’s');
+     // the core lays them over the section row: every awake mover's column travels as the song plays
+     const moved = J(`(() => { const D = SigilDSP, r = rowsOf('KRSTVM', { engine: 1 }), p = r.p, a = p.auto;
+       const c = new D.Core(8000, { warm: false });
+       c.command({ type: 'plan', events: p.events, count: p.count, sections: p.sections, nSec: p.nSec, total: p.total, bpm: 120, passes: 1,
+         auto: { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves } });
+       c.command({ type: 'params', motion: 1, evolve: 0 }); c.command({ type: 'play', beat: 0, pass: 0 });
+       const lo = a.meta.map(() => Infinity), hi = a.meta.map(() => -Infinity);
+       for (let b = 0; b < p.total; b += 0.25) { const pb = c.rowAt(b), X = c.rowS;
+         a.meta.forEach((l, j) => { const v = X[pb + a.lanes[j * D.ASTRIDE + D.AU.COL]]; lo[j] = Math.min(lo[j], v); hi[j] = Math.max(hi[j], v); }); }
+       return a.meta.map((l, j) => ({ name: l.name, latent: l.latent, w: hi[j] - lo[j], inRange: lo[j] >= l.lo - 1e-9 && hi[j] <= l.hi + 1e-9 })); })()`);
+     const awake = moved.filter((m) => !m.latent);
+     ok(awake.length > 0 && awake.every((m) => m.w > 1e-3) && moved.every((m) => m.inRange),
+       `the core moves every awake one, within its range (${awake.map((m) => `${m.name} ±${(m.w / 2).toFixed(2)}`).join(', ')})`);
+     const view = J(`(() => { const l = Motion.deal(buildSigil('KRSTVM'), 0, true).find((x) => x.name === 'aSpace') || { name: 'aSpace', view: Motion.ARCADE_PARAMS.aSpace.view };
+       return [Motion.toKnob(l, Arcade.space({ aSpace: 0.3 }).echo), Motion.toKnob({ name: 'wave' }, 3)]; })()`);
+     ok(Math.abs(view[0] - 0.3) < 1e-9 && view[1] === 3, 'Space’s bead is shown in the knob’s own units (the column holds the echo it sends)');
    });
 
    /* ═══════════════════════════════════════════════════════════════════════

@@ -19,7 +19,12 @@
 
    The compiler (06b, from 05l's arrangement) writes every number a note
    needs into its row, so these engines read nothing but the row and the
-   section row (BRIGHT, which the movers animate, and DRUMS, the kit's level).
+   section row. From the section row, at note-on, they read the sound macros
+   (BRIGHT, AFM, APW, ADRIVE, ADECAY) and DRUMS, the kit's level: the section
+   row is what the movers (05d) animate, so a mover dealt FM depth or pulse
+   width is heard note by note, live and in a render alike. A row carries
+   each part's own share of a macro (a bell's index against the lead's); a
+   negative width or drive in a row means "the macro's, from the section".
    They are registered as "own" engines: they need no instrument table.
 
    DETERMINISM. All noise is an integer LFSR / xorshift seeded from the row's
@@ -36,24 +41,29 @@
     /** The core's slots for the voice-stealing order (sigil-dsp.js SLOT_*): who goes first when there are too many. */
     const SLOT_BELL = 3, SLOT_ARP = 5, SLOT_PAD = 6, SLOT_DRONE = 7, SLOT_TOM = 9;
     const register = (kind, init, render) => D.registerVoice(kind, init, render, true);
+    /** The sound macros, as the section row in force holds them (movers and all). */
+    const fmOf = (S, pb) => clamp(S[pb + PA.AFM], 0, 1);
+    const pwOf = (S, pb) => (S[pb + PA.APW] > 0 ? clamp(S[pb + PA.APW], 0.05, 0.5) : 0.25);
+    const driveOf = (S, pb) => clamp(S[pb + PA.ADRIVE], 0, 1);
+    const decayOf_ = (S, pb) => (S[pb + PA.ADECAY] > 0 ? clamp(S[pb + PA.ADECAY], 0.25, 2) : 1);
 
     /* ═════════════════════════════════════════════════════════════════════════
        ARC_FM — two operators
-       ROW  F Hz · F0 glide-from Hz · P0 ratio (modulator : carrier) · P1 index (cycles of phase, at the peak)
-            P2 index decay (s, toward 45 % of it) · P3 amplitude decay (s) · P4 sustain 0…1 · P5 feedback 0…1
+       ROW  F Hz · F0 glide-from Hz · P0 ratio (modulator : carrier) · P1 the part's index, × the FM depth's
+            P2 index decay (s, toward 45 % of it) · P3 amplitude decay (s) · P4 sustain 0…1 · P5 the part's feedback, × the FM depth's
             AUX vibrato (cents)
-       SECTION BRIGHT opens the index and the carrier's low-pass (the movers animate it)
+       SECTION BRIGHT opens the index and the carrier's low-pass; AFM is the FM depth (the movers animate both)
        ═════════════════════════════════════════════════════════════════════════ */
     function initFm(c, v, src, o, pb, el) {
       const sr = c.sr, S = c.sec, P = v.p;
       const dur = common(c, v, src, o, el);
       v.kind = KIND.ARC_FM; v.slot = v.bus === BUS.bell ? SLOT_BELL : -1;
-      const f = v.f, ratio = clamp(src[o + EV.P0] || 1, 0.25, 12), bright = clamp(S[pb + PA.BRIGHT], 0, 1);
+      const f = v.f, ratio = clamp(src[o + EV.P0] || 1, 0.25, 12), bright = clamp(S[pb + PA.BRIGHT], 0, 1), fm = fmOf(S, pb);
       // Carson's rule keeps the modulator's sidebands under the Nyquist, so a high note of a bright patch does not fold back
       const cap = Math.max(0.02, (0.4 * sr / (2 * f * Math.max(1, ratio)) - 1) / TAU);
-      P[0] = Math.min(clamp(src[o + EV.P1], 0, 2) * (0.35 + 1.3 * bright), cap);
+      P[0] = Math.min(clamp(src[o + EV.P1] * (0.06 + 0.84 * fm), 0, 2) * (0.35 + 1.3 * bright), cap);
       P[1] = 0.45;                                                  // where the index settles
-      P[2] = clamp(src[o + EV.P5], 0, 1) * 0.3;                     // feedback, in cycles
+      P[2] = clamp(src[o + EV.P5] * (0.1 + 0.55 * fm), 0, 1) * 0.3;  // feedback, in cycles
       v.inc[0] = f / sr; v.inc[1] = (f * ratio) / sr;
       v.ph[0] = 0; v.ph[1] = 0.25;
       v.dk[0] = decayOf(Math.max(0.01, src[o + EV.P2] || 0.2), sr);
@@ -106,16 +116,16 @@
 
     /* ═════════════════════════════════════════════════════════════════════════
        ARC_PULSE — the pulse bass
-       ROW  F Hz · F0 glide-from Hz · P0 width 0.05…0.5 · P1 drive 0…1 · P2 decay (s) · P3 sustain 0…1
-            P4 width modulation 0…0.2 · P5 release (s) · AUX 1 = held (restarted after a seek)
+       ROW  F Hz · F0 glide-from Hz · P0 width 0.05…0.5 (< 0: the section's APW) · P1 drive 0…1 (< 0: the section's ADRIVE)
+            P2 decay (s) · P3 sustain 0…1 · P4 width modulation 0…0.2 · P5 release (s) · AUX 1 = held (restarted after a seek)
        ═════════════════════════════════════════════════════════════════════════ */
     function initPulse(c, v, src, o, pb, el) {
-      const sr = c.sr, P = v.p;
+      const sr = c.sr, S = c.sec, P = v.p;
       common(c, v, src, o, el);
       v.kind = KIND.ARC_PULSE; v.slot = v.bus === BUS.drone ? SLOT_DRONE : -1;
-      const f = v.f, drive = clamp(src[o + EV.P1], 0, 1);
+      const f = v.f, drive = src[o + EV.P1] < 0 ? driveOf(S, pb) : clamp(src[o + EV.P1], 0, 1);
       v.inc[0] = f / sr; v.ph[0] = 0; v.ph[1] = 0;
-      P[0] = clamp(src[o + EV.P0] || 0.25, 0.05, 0.5);
+      P[0] = src[o + EV.P0] < 0 ? pwOf(S, pb) : clamp(src[o + EV.P0] || 0.25, 0.05, 0.5);
       P[1] = clamp(src[o + EV.P4], 0, 0.2);
       P[2] = 0.7 / sr;                                              // the width's slow breath
       P[3] = 0.6 + 4.4 * drive;                                     // into the saturator
@@ -173,8 +183,9 @@
     /* ═════════════════════════════════════════════════════════════════════════
        ARC_NOISE — the noise channel, and a triangle under it
        ROW  F LFSR clock Hz (the noise's pitch) · F0 attack (s; 0 = struck) · P0 mode (0 long · 1 short, metallic)
-            P1 the noise's decay (s) · P2 where its clock is swept to (× F; 0 = not swept)
-            P3 the body's level · P4 the body's Hz at the stroke · P5 its Hz after · AUX the body's decay (s)
+            P1 the noise's decay (s, × the section's ADECAY) · P2 where its clock is swept to (× F; 0 = not swept)
+            P3 the body's level · P4 the body's Hz at the stroke · P5 its Hz after
+            AUX the body's decay (s, × 0.7 + 0.3 × the section's ADECAY)
        The noise's volume is stepped in sixteenths, as a chip's four-bit volume is.
        ═════════════════════════════════════════════════════════════════════════ */
     function initNoise(c, v, src, o, pb, el) {
@@ -186,16 +197,17 @@
       v.mode = src[o + EV.P0] | 0;
       P[0] = clk / sr;
       const to = src[o + EV.P2] > 0 ? clamp(src[o + EV.P2] * clk, 40, sr * 0.98) / sr : P[0];
-      P[1] = to; P[2] = coefOf(Math.max(0.004, (src[o + EV.P1] || 0.1) * 0.6), sr);
-      v.dk[0] = decayOf(Math.max(0.002, src[o + EV.P1] || 0.1), sr);
+      const nD = decayOf_(S, pb), nDec = (src[o + EV.P1] || 0.1) * nD, bDec = (src[o + EV.AUX] || 0.1) * (0.7 + 0.3 * nD);
+      P[1] = to; P[2] = coefOf(Math.max(0.004, nDec * 0.6), sr);
+      v.dk[0] = decayOf(Math.max(0.002, nDec), sr);
       const atk = src[o + EV.F0];
       P[3] = atk > 0 ? 1 / Math.max(1, atk * sr) : 0;
       v.lv[0] = atk > 0 ? 0 : 1;                                   // the noise's envelope
       v.lv[1] = 0;                                                  // the attack's ramp
       v.lv[2] = clamp(src[o + EV.P3], 0, 2);                        // the body
       const b0 = Math.max(20, src[o + EV.P4] || 100), b1 = Math.max(20, src[o + EV.P5] || b0);
-      v.inc[0] = b0 / sr; v.inc[1] = b1 / sr; P[4] = coefOf(Math.max(0.004, (src[o + EV.AUX] || 0.1) * 0.35), sr);
-      v.dk[1] = decayOf(Math.max(0.002, src[o + EV.AUX] || 0.1), sr);
+      v.inc[0] = b0 / sr; v.inc[1] = b1 / sr; P[4] = coefOf(Math.max(0.004, bDec * 0.35), sr);
+      v.dk[1] = decayOf(Math.max(0.002, bDec), sr);
       v.lv[3] = v.lv[2] > 0 ? 1 : 0;                                // the body's envelope
       v.ph[0] = 0; v.ph[1] = 0.25;
       v.n = ((v.rng >>> 3) & 0x7fff) | 1;                           // the shift register
@@ -236,7 +248,7 @@
 
     /* ═════════════════════════════════════════════════════════════════════════
        ARC_ARP — a chord, one note at a time
-       ROW  F, P0, P1, P2 the chord's notes in Hz (0 = none) · P3 steps per beat · P4 the pulse's width
+       ROW  F, P0, P1, P2 the chord's notes in Hz (0 = none) · P3 steps per beat · P4 the pulse's width (< 0: the section's APW)
             P5 the pattern (0 up · 1 up and down · 2 one note, not stepped) · F0 decay (s; 0 = held at full)
             AUX 1 = held (restarted after a seek)
        The steps are counted from the note's own start, in beats, so a chord steps in time at any tempo.
@@ -261,7 +273,7 @@
       v.n = len;
       const rate = clamp(src[o + EV.P3] || 4, 0.5, 32);
       P[0] = rate;
-      P[1] = clamp(src[o + EV.P4] || 0.25, 0.05, 0.5);
+      P[1] = src[o + EV.P4] < 0 ? pwOf(c.sec, pb) : clamp(src[o + EV.P4] || 0.25, 0.05, 0.5);
       // where in the pattern a note that begins `el` beats in (after a seek) already is
       const stepped = el * rate, k0 = Math.floor(stepped);
       P[2] = k0 % len;                                              // the step

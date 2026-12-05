@@ -21,7 +21,7 @@ const DspEngine = (() => {
   /* ── Sound patch → engine ───────────────────────────────────────────── */
   const PLAN_KEYS = ['drumX', 'drumY', 'kSub', 'kPunch', 'kDecay', 'kTone', 'sBody', 'sSnap', 'sTone', 'hTone', 'hDecay',
     'pal', 'palOff', 'iLead', 'iAlt', 'iHarm', 'iBell', 'iBass', 'iArp', 'iPad', 'iDrone', 'iComp', 'iPerc',     // (the palette's choices are baked into the rows)
-    'engine', 'aDensity', 'aComplex', 'aSwing', 'aFm', 'aPw', 'aDrive', 'aDrums', 'aDecay', 'aArp'];               // (and so is everything the arcade arranges and plays)
+    'engine', 'aDensity', 'aComplex', 'aSwing', 'aDrums', 'aDecay', 'aArp'];   // (and so is everything the arcade arranges; its FM depth, width and drive are the section row's, and instant)
   const planNow = () => {
     const st = Sound.state();
     return st.P ? PLAN_KEYS.map((k) => st.P[k]).join(',') + `|${Sound.vowelMemoryOn}|${st.variant}` : '';

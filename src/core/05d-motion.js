@@ -88,6 +88,28 @@ const Motion = (() => {
   };
   const NAMES = Object.keys(PARAMS);
 
+  /**
+   * What may be moved when the ARCADE plays (05l): its sound macros, which its channels read from the
+   * section row at each note's start. The same four families: the FLOW of the wave (FM depth, pulse
+   * width), the AIR (brightness, space), the BODY (the bass's drive), the STRIKE (the noise's decay).
+   * Six of them, so an arcade sigil has at most four movers awake and two asleep.
+   *   view   [off, scale]: the column holds off + scale × the knob's value (Space is the echo it sends)
+   * ⚠ APPEND ONLY, as PARAMS.
+   */
+  const ARCADE_PARAMS = {
+    aFm:     { fam: 'flow',   label: 'FM depth', lo: 0,    hi: 1,   d: 0.3,  src: ['pen', 'sway', 'phrase', 'rings'], lead: true },
+    aPw:     { fam: 'flow',   label: 'Pulse W',  lo: 0.05, hi: 0.5, d: 0.12, src: ['breath', 'phrase', 'pen', 'section'] },
+    aBright: { fam: 'air',    label: 'Bright',   lo: 0,    hi: 1,   d: 0.3,  src: ['pen', 'phrase', 'breath', 'section', 'swell'], lead: true },
+    aSpace:  { fam: 'air',    label: 'Space',    lo: 0.05, hi: 0.8, d: 0.26, src: ['phrase', 'breath', 'throw', 'swell'], lead: true, view: [0.05, 0.75] },
+    aDrive:  { fam: 'body',   label: 'Drive',    lo: 0,    hi: 1,   d: 0.3,  src: ['phrase', 'section', 'breath', 'rite'] },
+    aDecay:  { fam: 'strike', label: 'N·Decay',  lo: 0.25, hi: 2,   d: 0.45, src: ['section', 'rings', 'swell', 'phrase'] },
+  };
+  /** The two sets of movers: what each may move, which two say "the sound moving", how many may be awake. */
+  const SETS = {
+    cube:   { PARAMS, NAMES, TONE: ['bright', 'wave'], tag: 'motion', maxActive: 6 },
+    arcade: { PARAMS: ARCADE_PARAMS, NAMES: Object.keys(ARCADE_PARAMS), TONE: ['aBright', 'aFm'], tag: 'motion:arcade', maxActive: 4 },
+  };
+
   /** Gestures that only ever add (0…1): they are thrown or gathered, never pulled below rest. */
   const UNIPOLAR = new Set(['swell', 'throw']);
 
@@ -115,16 +137,19 @@ const Motion = (() => {
 
   /**
    * ⚠ THE ORDER OF DRAWS IS FROZEN. Variation 0 is the sigil's own: it starts from its first
-   * letter. Other variations start elsewhere on the path and are dealt afresh.
+   * letter. Other variations start elsewhere on the path and are dealt afresh. `arcade` deals the
+   * arcade's movers (ARCADE_PARAMS) from a stream of their own, so the cube's deal never moves.
    * @returns {object[]} movers, active ones first: { name, label, letter, node, slot, ring, fam, own,
    *   src, srcB, sign, signB, depth, lo, hi, gain, morph, shift, latent, gate, kit, seed }
    */
-  function deal(sigil, variant = 0) {
-    const key = sigil.hex + ':' + (variant | 0);
+  function deal(sigil, variant = 0, arcade = false) {
+    const set = arcade ? SETS.arcade : SETS.cube, { PARAMS, NAMES, TONE } = set;
+    const key = sigil.hex + ':' + (variant | 0) + (arcade ? ':a' : '');
     if (dealt.has(key)) return dealt.get(key);
 
-    const R = stream(sigil.hash, variant ? `motion:${variant | 0}` : 'motion');
-    const nodes = sigil.nodes, n = nodes.length, active = activeCount(n);
+    const R = stream(sigil.hash, variant ? `${set.tag}:${variant | 0}` : set.tag);
+    const nodes = sigil.nodes, n = nodes.length, active = Math.min(activeCount(n), set.maxActive);
+    const latentN = Math.min(LATENT, NAMES.length - active);
     const turn0 = R.int(0, n - 1), rot = variant ? turn0 : 0;
 
     // Which letters: the active movers are spread evenly along the path; the sleepers are letters
@@ -132,18 +157,18 @@ const Motion = (() => {
     const who = [];
     for (let i = 0; i < active; i++) who.push(mod(rot + Math.floor((i * n) / active), n));
     const spare = nodes.map((_, i) => i).filter((i) => !who.includes(i));
-    for (let i = 0; i < LATENT; i++) {
-      who.push(spare.length ? spare[Math.floor(((i + 0.5) * spare.length) / LATENT)]
-                            : mod(rot + Math.floor(((i + 0.5) * n) / LATENT), n));
+    for (let i = 0; i < latentN; i++) {
+      who.push(spare.length ? spare[Math.floor(((i + 0.5) * spare.length) / latentN)]
+                            : mod(rot + Math.floor(((i + 0.5) * n) / latentN), n));
     }
 
     const taken = new Set(), perFamily = {}, cap = Math.ceil(active / 2), lanes = [];
     // A gated parameter is only dealt to a sigil whose own patch has it on (a mover given a crusher
     // that is off would be a mover wasted). The sigil's nature decides, not the knobs of the moment.
-    const gritty = SoundDesign.derive(sigil.hash, 0).grit > 0;
+    const gritty = arcade || SoundDesign.derive(sigil.hash, 0).grit > 0;
     const free = (k) => !taken.has(k) && (gritty || !PARAMS[k].gate);
     const lead = (k) => !!PARAMS[k].lead;
-    const TONE = ['bright', 'wave'];                             // the filter and the wavetable: what "the sound moving" means
+    // TONE: the filter and the wavetable (the arcade's brightness and FM depth): what "the sound moving" means
 
     who.forEach((node, i) => {
       const latent = i >= active, nd = nodes[node], first = i < 2;
@@ -191,6 +216,7 @@ const Motion = (() => {
         shift: R.range(0.8, 1.6) * (R.chance(0.5) ? 1 : -1),
         latent, gate: !!Pm.gate, kit: !!Pm.kit,
         seed: (R.float() * 4294967296) | 0,
+        ...(Pm.view ? { view: Pm.view } : {}),
       });
     });
 
@@ -266,18 +292,19 @@ const Motion = (() => {
 
   /**
    * The automation table for a song.
-   * @param {object} o  { variant (0…99), mute (bitmask of movers at rest), kit (false = the kit's FX are bypassed) }
+   * @param {object} o  { variant (0…99), mute (bitmask of movers at rest), kit (false = the kit's FX are bypassed),
+   *                      arcade (true = the arcade plays: its own movers) }
    * @returns {{ key, n, step, len, lanes: object[], curves: Float32Array }}
    *   curves holds, for mover j, curve A at [2j·len, (2j+1)·len) and curve B after it.
    */
   function bake(song, sigil, o = {}) {
-    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false;
-    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}`;
+    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false, arcade = !!o.arcade;
+    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}${arcade ? '|a' : ''}`;
     let per = baked.get(song.cfg);
     if (!per) baked.set(song.cfg, (per = new Map()));
     if (per.has(key)) return per.get(key);
 
-    const lanes = deal(sigil, variant).map((ln, j) => {
+    const lanes = deal(sigil, variant, arcade).map((ln, j) => {
       const muted = !!(mute & (1 << j)), resting = muted || (ln.kit && !kit);
       return { ...ln, index: j, muted, resting, why: muted ? 'held still' : ln.kit && !kit ? 'the kit’s FX are bypassed' : '' };
     });
@@ -295,6 +322,9 @@ const Motion = (() => {
     return table;
   }
 
+  /** A value of a mover's column in its knob's own units (they differ only where the param has a `view`). */
+  const toKnob = (ln, v) => (ln.view ? (v - ln.view[0]) / ln.view[1] : v);
+
   /** "Wave rises and falls with the pen", and which letter is doing it. */
   function describe(ln) {
     return {
@@ -305,7 +335,7 @@ const Motion = (() => {
     };
   }
 
-  return { STEP, PARAMS, NAMES, SOURCES, GESTURE, UNIPOLAR, LATENT, activeCount, deal, gestures, bake, describe };
+  return { STEP, PARAMS, NAMES, ARCADE_PARAMS, SOURCES, GESTURE, UNIPOLAR, LATENT, activeCount, deal, gestures, bake, describe, toKnob };
 })();
 
 if (typeof window !== 'undefined') window.Motion = Motion;

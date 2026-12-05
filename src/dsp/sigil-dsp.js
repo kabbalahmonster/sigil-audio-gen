@@ -122,12 +122,14 @@
       SWEEP: 7, DRIFT: 8, VOWEL: 9, VOICE: 10, DRUMS: 11, HDECAY: 12, CHORUS: 13, ECHO: 14,
       GRIT: 15, BITS: 16, HOLD: 17, FOLD: 18, DRIVE: 19, DUCK: 20, INTENSITY: 21,
       DPUNCH: 22, DBODY: 23, DDRIVE: 24, DCRUSH: 25, DBITS: 26, DHOLD: 27, DFILTER: 28,
-      DSMASH: 29, DROOM: 30, DSIZE: 31, DECHO: 32, DTIME: 33 });
+      DSMASH: 29, DROOM: 30, DSIZE: 31, DECHO: 32, DTIME: 33,
+      // the arcade's sound macros (05l), read by its channels at note-on, so the movers can move them
+      AFM: 34, APW: 35, ADRIVE: 36, ADECAY: 37 });
     const PSTRIDE = 40;
     const DEFAULT_PATCH = new Float64Array(PSTRIDE);
     Object.entries({ BRIGHT: 0.6, SUB: 0.2, BREATH: 0.2, WAVE: 2, LAYER: 1, SWEEP: 0.5, DRIFT: 0.3,
       DRUMS: 1, HDECAY: 1, CHORUS: 0.3, ECHO: 0.3, BITS: 16, HOLD: 1, DUCK: 0.5, INTENSITY: 1,
-      DBITS: 16, DHOLD: 1, DSIZE: 0.5, DTIME: 0.75 })
+      DBITS: 16, DHOLD: 1, DSIZE: 0.5, DTIME: 0.75, AFM: 0.5, APW: 0.25, ADRIVE: 0.3, ADECAY: 1 })
       .forEach(([k, v]) => { DEFAULT_PATCH[PA[k]] = v; });
   
     /**

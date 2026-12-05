@@ -42,7 +42,9 @@ const SigilPlan = (() => {
   /** Mover (patch field) → the section column it moves. Only columns the core reads can be moved. */
   const LANE_COL = { wave: 'WAVE', layer: 'LAYER', sweep: 'SWEEP', drift: 'DRIFT', chorus: 'CHORUS', bright: 'BRIGHT',
     breath: 'BREATH', echo: 'ECHO', grit: 'GRIT', throat: 'THROAT', sub: 'SUB', drums: 'DRUMS', dRoom: 'DROOM', dBody: 'DBODY',
-    dPunch: 'DPUNCH', dDrive: 'DDRIVE', dSmash: 'DSMASH', dEcho: 'DECHO', dFilter: 'DFILTER' };
+    dPunch: 'DPUNCH', dDrive: 'DDRIVE', dSmash: 'DSMASH', dEcho: 'DECHO', dFilter: 'DFILTER',
+    // the arcade's movers (05d ARCADE_PARAMS): its sound macros, in the section row its channels read at note-on
+    aBright: 'BRIGHT', aFm: 'AFM', aPw: 'APW', aDrive: 'ADRIVE', aDecay: 'ADECAY', aSpace: 'ECHO' };
   /** A row that is played only on some passes (05i's turnaround): the flag rides in the KIND's high bits (the core masks it off). */
   const WHEN = { wrap: 256, after: 512, end: 1024 };
   const TIMBRE = { glass: 0, reed: 1, koto: 2 };
@@ -154,6 +156,8 @@ const SigilPlan = (() => {
         out[o + PA.CHORUS] = 0; out[o + PA.GRIT] = 0; out[o + PA.BITS] = 16; out[o + PA.HOLD] = 1;
         out[o + PA.FOLD] = 0; out[o + PA.DRIVE] = 0;
         out[o + PA.ECHO] = Arcade.space(spec.P).echo;
+        // the sound macros its channels read at each note's start: here, and not in the rows, so that the movers move them
+        out[o + PA.AFM] = arc.fm; out[o + PA.APW] = arc.pw; out[o + PA.ADRIVE] = arc.drive; out[o + PA.ADECAY] = arc.decay;
       }
     });
     return out;
@@ -511,12 +515,14 @@ const SigilPlan = (() => {
       out[o + EV.VEL] = ev.vel ?? 0.8; out[o + EV.DUR] = ev.dur || 0.25; out[o + EV.SEED] = seedOf(ev);
       return o;
     };
-    const idx = 0.06 + 0.84 * A.fm, fb = 0.1 + 0.55 * A.fm, vib = 8 + 22 * A.complex, pattern = A.complex > 0.65 ? 1 : 0;
+    // FM depth, pulse width, bass drive and noise decay are the section row's (AFM, APW, ADRIVE, ADECAY), read by the channels at
+    // note-on so that the movers move them: a row holds a part's own share of the macro, and −1 for "the macro's own"
+    const vib = 8 + 22 * A.complex, pattern = A.complex > 0.65 ? 1 : 0, MACRO = -1;
     const fm = (ev, bus, midi, o) => {
       const r = put(ev, KIND.ARC_FM, bus, mtof(midi));
       out[r + EV.F0] = ev.from != null && !ev.echo ? mtof(ev.from) : 0;
-      out[r + EV.P0] = o.ratio; out[r + EV.P1] = idx * o.idx; out[r + EV.P2] = o.idec;
-      out[r + EV.P3] = o.dec; out[r + EV.P4] = o.sus; out[r + EV.P5] = fb * (o.fb ?? 1);
+      out[r + EV.P0] = o.ratio; out[r + EV.P1] = o.idx; out[r + EV.P2] = o.idec;
+      out[r + EV.P3] = o.dec; out[r + EV.P4] = o.sus; out[r + EV.P5] = o.fb ?? 1;
       out[r + EV.AUX] = o.vib ?? 0; out[r + EV.PAN] = o.pan || 0;
       if (o.vel != null) out[r + EV.VEL] = o.vel;
       return r;
@@ -535,7 +541,7 @@ const SigilPlan = (() => {
       if (pick.length === 3 && A.complex > 0.75) pick.push(pick[0] + 12);    // a richer machine takes the octave too
       const r = put(ev, KIND.ARC_ARP, bus, mtof(pick[0]));
       for (let j = 1; j < 4; j++) out[r + EV.P0 + j - 1] = j < pick.length ? mtof(pick[j]) : 0;
-      out[r + EV.P3] = o.rate ?? A.rate; out[r + EV.P4] = o.pw ?? A.pw; out[r + EV.P5] = pick.length > 1 ? (o.pattern ?? pattern) : 2;
+      out[r + EV.P3] = o.rate ?? A.rate; out[r + EV.P4] = o.pw ?? MACRO; out[r + EV.P5] = pick.length > 1 ? (o.pattern ?? pattern) : 2;
       out[r + EV.F0] = o.dec || 0; out[r + EV.AUX] = o.held ? 1 : 0; out[r + EV.PAN] = o.pan || 0;
       if (o.vel != null) out[r + EV.VEL] = o.vel;
       return r;
@@ -543,8 +549,8 @@ const SigilPlan = (() => {
     const D = A.decay;
     const noise = (ev, clk, o) => {
       const r = put(ev, KIND.ARC_NOISE, o.bus ?? BUS.drums, clk);
-      out[r + EV.F0] = o.atk || 0; out[r + EV.P0] = o.mode || 0; out[r + EV.P1] = o.dec * D; out[r + EV.P2] = o.sweep || 0;
-      out[r + EV.P3] = o.body || 0; out[r + EV.P4] = o.b0 || 0; out[r + EV.P5] = o.b1 || 0; out[r + EV.AUX] = (o.bdec || 0.1) * (0.7 + 0.3 * D);
+      out[r + EV.F0] = o.atk || 0; out[r + EV.P0] = o.mode || 0; out[r + EV.P1] = o.dec; out[r + EV.P2] = o.sweep || 0;   // (× the section's ADECAY)
+      out[r + EV.P3] = o.body || 0; out[r + EV.P4] = o.b0 || 0; out[r + EV.P5] = o.b1 || 0; out[r + EV.AUX] = o.bdec || 0.1;
       out[r + EV.PAN] = o.pan || 0;
       if (o.vel != null) out[r + EV.VEL] = o.vel;
       return r;
@@ -575,7 +581,7 @@ const SigilPlan = (() => {
         }
         case 'harm': fm(ev, BUS.harm, ev.midi, { ratio: 1, idx: 0.45, idec: 0.5, dec: 0.8, sus: 0.75, fb: 0.4, pan: ev.part === 1 ? -0.3 : 0.3, vel: (ev.vel ?? 0.6) * 1.1 }); break;
         case 'bell': fm(ev, BUS.bell, ev.midi, { ratio: 3.5, idx: 0.8, idec: 0.12, dec: 0.35 * D, sus: 0, fb: 0.2, vel: (ev.vel ?? 0.6) * 5 }); break;
-        case 'bass': pulse(ev, BUS.bass, ev.midi, { pw: A.pw, drive: A.drive, dec: 0.22, sus: 0.72, pwm: 0.04, rel: 0.035 }); break;
+        case 'bass': pulse(ev, BUS.bass, ev.midi, { pw: MACRO, drive: MACRO, dec: 0.22, sus: 0.72, pwm: 0.04, rel: 0.035 }); break;
         case 'drone': pulse(ev, BUS.drone, ev.midi, { pw: 0.5, drive: 0, dec: 1.5, sus: 0.85, pwm: 0.12, rel: 0.6, held: true, vel: (ev.vel ?? 0.8) * 0.6 }); break;
         case 'arp': chord(ev, BUS.arp, [ev.midi], { dec: 0.18, pan: (ev.pan || 0) * 0.6 }); break;
         case 'pad': chord(ev, BUS.pad, ev.midis || [], { held: (ev.dur || 0) > 2, vel: (ev.vel ?? 0.7) * 0.52 }); break;
@@ -625,7 +631,8 @@ const SigilPlan = (() => {
    */
   function motionTable(song, sigil, spec, DS) {
     if (typeof Motion === 'undefined' || !song.cfg) return null;
-    const P = spec.P, t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false });
+    // the arcade's movers are its own (its macros), dealt from a stream of their own: the cube's deal is untouched
+    const P = spec.P, t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false, arcade: !!arcadeOf(spec) });
     if (!t.packed) {
       const L = new Float64Array(t.n * ASTRIDE);
       t.lanes.forEach((ln, j) => {
@@ -832,7 +839,7 @@ const SigilPlan = (() => {
   /** A played note (the keys, a click on a letter): the lead's instrument, when the palette has dealt one. */
   function liveNote(midi, deg, vel, timbre, pal, arc) {
     if (arc && typeof SigilArcade !== 'undefined') {
-      return row({ kind: 'ARC_FM', bus: 'fx', f: mtof(midi), dur: 0, vel, aux: 8 + 22 * arc.complex, p: [1, 0.06 + 0.84 * arc.fm, 0.28, 0.45, 0.82, 0.1 + 0.55 * arc.fm] });
+      return row({ kind: 'ARC_FM', bus: 'fx', f: mtof(midi), dur: 0, vel, aux: 8 + 22 * arc.complex, p: [1, 1, 0.28, 0.45, 0.82, 1] });   // (the FM depth is the section's)
     }
     const d = pal && pal.roles && pal.roles.lead;
     if (d && d.engine !== 'cube') return palRow(d, 'lead', 'fx', midi, vel);

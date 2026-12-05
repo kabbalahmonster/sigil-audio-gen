@@ -234,10 +234,11 @@ class Engine {
   motionNow(beat = this.beatNow(), pass = this.passNow()) {
     const a = this.auto, out = this.moved;
     if (!a || !this.song) { out.length = 0; return out; }
-    const T = Engine._mt, motion = this.params.motion ?? 1, { jb, evolve } = this.moverSet(pass);
+    const T = Engine._mt, motion = this.params.motion ?? 1, { jb, evolve, reach } = this.moverSet(pass);
     for (let j = 0; j < a.n; j++) {
       const m = out[j] || (out[j] = { off: 0, curve: 0, depth: 0, morph: 0, shift: 0 });
       SigilDSP.autoPass(a.lanes, jb + j, pass, motion, evolve, T);
+      T[0] *= reach;
       m.depth = T[0]; m.morph = T[1]; m.shift = T[2];
       m.curve = SigilDSP.autoCurve(a.curves, a.len, a.step, jb + j, beat, T[1]);
       m.off = m.curve * T[0] + T[2];
@@ -247,13 +248,15 @@ class Engine {
   }
   /**
    * The set of movers pass `pass` plays, by the core's own rule (SigilDSP.autoSetOf): { set, jb (its first lane in the
-   * table), meta (its movers), evolve (the Evolution the movers obey: none where the patch says they do not evolve) }.
+   * table), meta (its movers), evolve (the Evolution the movers obey: none where the patch says they do not evolve),
+   * reach (how far the ledger lets them reach this pass: SigilDSP.evoReach, as the core) }.
    */
   moverSet(pass = this.passNow()) {
     const a = this.auto, evolve = SigilDSP.autoEvolve(a, this.params.evolve ?? 0);
-    if (!a) return { set: 0, jb: 0, meta: [], evolve };
+    const reach = SigilDSP.evoReach(this.ledger, pass, this.params.evolve ?? 0);
+    if (!a) return { set: 0, jb: 0, meta: [], evolve, reach };
     const set = SigilDSP.autoSetOf(pass, a.sets || 1, evolve);
-    return { set, jb: set * a.n, meta: (a.metaSets && a.metaSets[set]) || a.meta, evolve };
+    return { set, jb: set * a.n, meta: (a.metaSets && a.metaSets[set]) || a.meta, evolve, reach };
   }
   ts() { return clamp(this.spb / 0.6, 0.35, 1); }
 

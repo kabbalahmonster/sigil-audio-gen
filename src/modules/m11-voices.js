@@ -84,7 +84,8 @@ const Sound = (() => {
     hTone: 1, hDecay: 1,
     take: 0,                       // which groove the kit plays (05c); 0 is the sigil's own
     pal: 0, palOff: 0,             // who plays the sigil (05j): which deal of instruments, and whether the cube's own voices are wanted instead
-    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, mEvo: 1,   // the movers (05d): depth, change per pass, which deal, which are held
+    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, mEvo: 1,
+    evRate: 0.5, evSeed: 0, evTimbre: 0.7, evMix: 0.6, evKey: 0.5, evMotion: 0.6,   // evolution (05m); evAlg is the sigil's own   // the movers (05d): depth, change per pass, which deal, which are held
   };
 
   function composePatch(sig, variant, overrides) {
@@ -93,7 +94,8 @@ const Sound = (() => {
     // Then the song dresses the patch: a style's signature, a mood's values, an element's lean (SD.shape).
     // (and the arcade's macros, 05l: dealt from a stream of their own, so nothing above moves)
     const arcade = typeof Arcade !== 'undefined' ? { ...Arcade.DEFAULTS, ...Arcade.derive(sig.hash) } : {};
-    let base = SD.shape({ ...DEFAULTS, ...derived, ...SD.drumFx(sig.hash, variant), ...arcade }, app.song && app.song.cfg);
+    const evolve = typeof Evolve !== 'undefined' ? Evolve.derive(sig.hash) : {};
+    let base = SD.shape({ ...DEFAULTS, ...derived, ...SD.drumFx(sig.hash, variant), ...arcade, ...evolve }, app.song && app.song.cfg);
     // the world the sigil is dealt colours the base (a tape's warmth, an 8-bit crunch, a dream's haze); the knobs the listener has set are laid over it
     if (typeof Palette !== 'undefined') base = Palette.dress(base, Palette.finish(sig, app.song && app.song.cfg, { ...overrides }), SD.FIELDS);
     return { base, P: { ...base, ...overrides }, tables: SD.tables(sig, variant) };

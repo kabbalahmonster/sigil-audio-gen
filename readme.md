@@ -212,6 +212,32 @@ picture of the automation but the automation itself, and a render moves exactly 
 stage did. **Motion** (how far), **Evolution** (how much each pass differs), **Evolve the
 movers** (`mEvo`) and the deal of movers are patch fields: saved per sigil, carried in a shared link.
 
+**Evolution: the ledger of the rite.** Each time the rite comes round it is a block of a chain
+(`05m-evolve.js`, shown and navigated by M24). The genesis block is the rite as written. Each block after it is
+the SHA-256 of the one before it and its number, starting from the sigil, so a pass's character is sealed by
+every pass before it, the same on every machine. Each block is read as **genes**:
+
+| Gene | What a pass does with it |
+|---|---|
+| Key | A step round the circle of fifths: V, IV, II, ♭VII, VI, ♭III. Every pitched part moves; the kit never does |
+| Reach | How far the letters' movers reach this pass (×½ … ×2 and beyond) |
+| Parts | Each part's level: who comes forward, who recedes (balanced, so the whole stays as loud) |
+| Colour | An offset for each colour of the sound, laid over the section as a mover is: the cube's brightness, wavetable, layer, sweep, drift, chorus, echo, sub, breath, throat, grit; the arcade's brightness, FM depth, pulse width, drive, noise decay, space |
+
+An **algorithm** turns the chain into music. Five stand on a ring, and the patch's place on it (`evAlg`; each
+sigil has its own) sits between two of them, the way a wavetable position sits between two frames:
+**Drift** (a walk, each pass a step from the last), **Tide** (every gene rising and falling on its own period),
+**Bloom** (everything opens, gathers and climbs), **Spiral** (a spotlight going round the parts and colours) and
+**Leap** (each pass anew). **Rate** is how fast the algorithm is walked. **Key**, **Parts**, **Colour** and **Reach**
+are how much of each family is heard, **Evolution** is how much of it all, and **chain** mints another ledger
+from the same sigil. All of them are patch fields.
+
+The page builds the ledger (33 blocks, about 1,700 numbers) and the core plays it. It is sent with the plan,
+alone when only it has changed (a drag on the navigator sends nothing else), and in every render job. The core
+picks a pass's block (`SigilDSP.evoBlockOf`; past the last block it goes round blocks 1… again) and scales it by
+the Evolution, so the slider can move while the rite plays. The interface reads the same numbers with the same
+functions. So the stage, a full render and every stem evolve identically, pass for pass (`npm run evolve`).
+
 **Flow.** A rite has an opening (the Invocation: a few bells and a drone), a body, and an ending (the
 Banishing: the line returns to silence, a last bell, the hall left to ring). Sung through whole, again and again, it
 opens and ends every pass, and the seam between two passes is the end of a track, repeated. So the passes go round
@@ -372,7 +398,8 @@ rite alone; with Shift held it draws a rite as well); the link then says which: 
 | **M8 Fusion** | Up to three desires on one wheel as counterpoint; partners weigh into harmony at passing-tone strength |
 | **M9 Live Lens** | Drag the wheel to transpose, double-tap to mirror — in real time, affecting melody, harmony, bass and arpeggios, and propagating to MIDI/audio export |
 | **M10 Hours & Moon** | Planetary hours (true sunrise equation if you share location), moon phase, optional attunement of mode/timbre/tempo/palette to the hour, and timed charging sessions |
-| **M19 Motion** | The movers, shown and steered. A row per mover (its letter, what it moves and how, a live meter, a switch to hold it still); `◀ motion ▶` for another deal; **Motion** 0–200 % and **Evolution** 0–100 %, which governs the live loop and the passes of a render alike; **Evolve the movers** (on by default), which gives the letters other things to move each pass. The rows, knobs and rays show the set the pass you hear is playing. In Sound & Patch each moved knob wears its letter, a band for the span it travels and a bead that travels it; on the wheel a ray grows at each moving letter |
+| **M19 Motion** | The movers, shown and steered. A row per mover (its letter, what it moves and how, a live meter, a switch to hold it still); `◀ motion ▶` for another deal; **Motion** 0–200 %, and a way to **Evolution** (M24), which governs the live loop and the passes of a render alike. The rows, knobs and rays show the set of movers the pass you hear is playing. In Sound & Patch each moved knob wears its letter, a band for the span it travels and a bead that travels it; on the wheel a ray grows at each moving letter |
+| **M24 Evolution** | The flagship: the ledger of the rite, seen and navigated. A terrain (the ledger as a wavetable seen in depth: the pass you hear in front, the ones to come behind, each gene a point along its frame); the **navigator** (drag a light round the ring of algorithms, Drift · Tide · Bloom · Spiral · Leap, and up for a faster rate; arrows too, double-click for the sigil's own); the **chain** (every block, its hash and its key, the one you hear lit); **Evolution**, **Rate**, **Key**, **Parts**, **Colour**, **Reach**, the movers' own switch, another chain, a reset |
 | **M23 Palette** | Who plays the sigil: the world it was dealt and a chooser for the instrument of each part (lead, second voice, choir, bell, bass, arpeggio, pad, drone, chords, percussion), each with a button that plays its phrase in the song's key; `◀ palette ▶` for another deal; "the cube's own voices only" to go back to how a sigil always sounded. All of it is patch state: it is saved with the sound, carried in a shared link and rendered exactly as it is heard |
 | **M22 Rites** | Eighteen rites beside the Sevenfold (see *Rites* above): a **Rite** tab in the chooser, with where each form is from and how long it is; **By the sigil** lets the sigil draw its own. The rite travels in the link and the Grimoire as the fourth word of the working; the Form panel and the screen-reader description name it. Changing the rite during a performance begins it again (the form is what changed) |
 | **M21 Style & Element** | Nineteen styles and four elements laid over the mood (see *Mood × Style × Element* above), in one chooser on the invocation screen and in Tools: three tabs (M22 adds a fourth, the Rite), a line saying what the combination is, and **Cast lots** for a random three (with Shift held, a rite as well). The working travels in the link and the Grimoire as one word (`mood.style.element`, and `.rite` if it is not the Sevenfold); an element also recolours the wheel |
@@ -493,6 +520,7 @@ index.html
 | `05h-deliver.js` | §5h | `Deliver`: what happens to a finished mix on its way into a file. Destinations, formats, the lossy margin, the end of a render (`tidy`), measurement (`analyse`, `judge`) and landing on a loudness (`land`), seeded dither (`quantise`), file names. Pure; loaded after the master, whose meter it uses |
 | `export/codecs.js` | | `Codecs`: WAV, FLAC (written here: fixed predictors, Rice-coded, stereo decorrelated, MD5-signed), MP3 (LAME, in a worker), AAC in M4A and Opus in Ogg (the browser's encoders through WebCodecs, muxed here), ZIP, and the tags of each |
 | `05j-palette.js` | §5j | `Palette`: the instruments (ids are for ever), the worlds, what a mood, a style and an element ask of them (`deal`), the listener's word over it (`cast`), and the core's table (`pack`, `resolve`). Pure |
+| `05m-evolve.js` | §5m | `Evolve`: the ledger of the rite: the hash chain, the genes, the five algorithms and the amounts (`ledger`, `read`, the sigil's own place on the ring `derive`). Pure. The core plays a pass's block (`evolveSet`, `rowAt`, `spawn`) |
 | `05l-arcade.js` | §5l | `Arcade`: the second sound engine's macros (`params`, the sigil's own `derive`) and how it re-arranges a score for its four channels (`arrange`: scale density, complexity, drum density, swing). Pure. The compiler (`06b`) writes every part as one of the channels |
 | `dsp/sigil-arcade.js` | | The arcade's four channels, registered with the core: FM lead, pulse bass, LFSR noise, arpeggiated chords. They read only their row and the section row, so they need no instrument table |
 | `05k-fills.js` | §5k | `Fills`: the figures of a fill, and which is chosen where (`choose`, `write`). Pure; called by the two kit writers (05c, 05f) and by `Flow.turn` |
@@ -703,7 +731,7 @@ This is the most important rule in the project.
     has heard.
 
 `npm run golden` pins all of the above. `npm run drums`, `npm run motion`,
-`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver` and `npm run voices` check the invariants, and that with the kit's FX bypassed, Motion and
+`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver`, `npm run voices`, `npm run arcade` and `npm run evolve` check the invariants, and that with the kit's FX bypassed, Motion and
 Evolution at zero and no master plan the engine is, to the sample, the engine before
 any of this existed. `npm run master` also holds the meter to BS.1770 reference tones,
 the limiter to its ceiling, and a finished render to the loudness it was asked for. `npm run deliver` checks the

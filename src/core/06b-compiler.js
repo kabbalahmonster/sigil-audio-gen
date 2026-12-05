@@ -38,7 +38,8 @@ const SigilPlan = (() => {
   const { EV, STRIDE, KIND, BUS, PA, PSTRIDE, AU, ASTRIDE } = D;
 
   const DEFAULTS = { tilt: 0, density: 1, kSub: 1, kPunch: 1, kDecay: 1, kTone: 0, sBody: 1, sSnap: 1, sTone: 1, hTone: 1, hDecay: 1,
-    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, mEvo: 1, finish: 0, fAmt: 1 };
+    motion: 1, evolve: 0.5, mVar: 0, mMute: 0, mEvo: 1, finish: 0, fAmt: 1,
+    evRate: 0.5, evSeed: 0, evTimbre: 0.7, evMix: 0.6, evKey: 0.5, evMotion: 0.6 };
   /** Mover (patch field) → the section column it moves. Only columns the core reads can be moved. */
   const LANE_COL = { wave: 'WAVE', layer: 'LAYER', sweep: 'SWEEP', drift: 'DRIFT', chorus: 'CHORUS', bright: 'BRIGHT',
     breath: 'BREATH', echo: 'ECHO', grit: 'GRIT', throat: 'THROAT', sub: 'SUB', drums: 'DRUMS', dRoom: 'DROOM', dBody: 'DBODY',
@@ -75,11 +76,13 @@ const SigilPlan = (() => {
   /* ── Inputs from optional modules (all soft dependencies) ───────────── */
   /** The arcade's macros as the sigil deals them (05l), or nothing where the module is not here. */
   const arcadeOwn = (sigil) => (typeof Arcade !== 'undefined' ? { ...Arcade.DEFAULTS, ...Arcade.derive(sigil.hash) } : {});
+  /** The sigil's own place on the ring of evolution algorithms (05m), or nothing where the module is not here. */
+  const evolveOwn = (sigil) => (typeof Evolve !== 'undefined' ? Evolve.derive(sigil.hash) : {});
   /** The arcade's macros in force, or null: the cube plays. Only where its engines are (a host without sigil-arcade.js keeps the cube). */
   const arcadeOf = (spec) => (typeof Arcade !== 'undefined' && typeof SigilArcade !== 'undefined' && spec && Arcade.on(spec.P) ? Arcade.params(spec.P) : null);
   function defaultSpec(sigil, song) {
     // The sigil's own patch, dressed by the song: a style's signature, a mood's values, an element's lean (SD.shape).
-    let P = SD.shape({ ...DEFAULTS, ...SD.derive(sigil.hash, 0), ...SD.drumFx(sigil.hash, 0), ...arcadeOwn(sigil) }, song && song.cfg);
+    let P = SD.shape({ ...DEFAULTS, ...SD.derive(sigil.hash, 0), ...SD.drumFx(sigil.hash, 0), ...arcadeOwn(sigil), ...evolveOwn(sigil) }, song && song.cfg);
     if (typeof Palette !== 'undefined') P = Palette.dress(P, Palette.finish(sigil, song && song.cfg, P), SD.FIELDS);   // the world's own colour (M11 does the same for the stage)
     return { P, cube: SD.tables(sigil, 0),
       variant: 0, arc: true, frozen: false, verb: true, vowels: null };
@@ -652,6 +655,9 @@ const SigilPlan = (() => {
     return { key: t.key, n: t.n, step: t.step, len: t.len, lanes: t.packed, curves: t.packedCurves, sets: t.sets, evo: evo ? 1 : 0,
       meta: t.lanes, metaSets: t.all };
   }
+  /** The ledger of the rite (05m): what each pass does to the sound. Null where the module is not here. */
+  const ledgerOf = (song, sigil, spec) => (typeof Evolve !== 'undefined' && sigil && spec ? Evolve.ledger(sigil, spec.P, !!arcadeOf(spec)) : null);
+  const Evolve_msg = (L) => (L ? { n: L.n, data: L.data, lo: L.lo, hi: L.hi, gate: L.gate } : null);
   /** What is sent: the numbers only. (Not transferred: the page keeps reading the same arrays.) */
   const autoMsg = (a) => (a ? { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves, sets: a.sets, evo: a.evo } : null);
 
@@ -694,7 +700,7 @@ const SigilPlan = (() => {
     const p = { spec, Ps, sections: sectionsTable(song, sigil, spec, Ps, DS, arc), nSec: Ps.length, total: song.total,
       auto: motionTable(song, sigil, spec, arc ? { ...DS, fx: false } : DS),
       motion: clamp(num(spec.P.motion, 1), 0, 2), evolve: clamp(num(spec.P.evolve, 0.5), 0, 1), loop,
-      pal, inst: pal && !pal.classic ? pal.table : null, arcade: arc };
+      pal, inst: pal && !pal.classic ? pal.table : null, arcade: arc, ev: ledgerOf(song, sigil, spec) };
     if (opts.events !== false) {
       const lens = opts.lens ?? (typeof LiveLens !== 'undefined' && LiveLens.active());
       Object.assign(p, arc ? compileArcade(score, sigil, spec, Ps, lens, DS, arc)
@@ -787,14 +793,22 @@ const SigilPlan = (() => {
     if (fresh) Hooks.emit('motion', eng);
     return fresh;
   }
+  /** The same for the ledger: the page keeps the one the core holds; says whether it is new (and then it is sent alone). */
+  function ledgerSync(eng, p) {
+    const fresh = (p.ev ? p.ev.key : '') !== (eng.ledger ? eng.ledger.key : '');
+    eng.ledger = p.ev;
+    if (fresh) Hooks.emit('ledger', eng);
+    return fresh;
+  }
   function sendSong(eng, song, sigil) {
     const p = compile(song, sigil);
     eng.auto = null;                                  // a new song: its table is always sent
     eng.pal = p.pal && !p.pal.classic ? p.pal : null;   // who plays it (05j): for the notes played by hand
     eng.arcade = p.arcade;                              // or the arcade's macros, when it is the arcade that plays
-    motionSync(eng, p);
+    eng.ledger = null;
+    motionSync(eng, p); ledgerSync(eng, p);
     eng.post({ type: 'plan', events: p.events, count: p.count, sections: p.sections, nSec: p.nSec,
-      total: p.total, bpm: 60 / eng.spb, passes: 0, keep: false, auto: autoMsg(p.auto), loop: p.loop, inst: p.inst }, [p.events.buffer, p.sections.buffer]);
+      total: p.total, bpm: 60 / eng.spb, passes: 0, keep: false, auto: autoMsg(p.auto), ev: Evolve_msg(p.ev), loop: p.loop, inst: p.inst }, [p.events.buffer, p.sections.buffer]);
     eng.setParams({ waveOff: waveOffset(), motion: p.motion, evolve: p.evolve });
     sendTables(eng, p.spec, p.Ps);
     sendReverb(eng, sigil);
@@ -808,6 +822,7 @@ const SigilPlan = (() => {
       nSec: p.nSec, total: p.total, keep: true, loop: p.loop, inst: p.inst };
     eng.pal = p.pal && !p.pal.classic ? p.pal : null; eng.arcade = p.arcade;
     if (motionSync(eng, p)) msg.auto = autoMsg(p.auto);
+    if (ledgerSync(eng, p)) msg.ev = Evolve_msg(p.ev);
     eng.post(msg, [p.events.buffer, p.sections.buffer]);
     sendTables(eng, p.spec, p.Ps);
     Hooks.emit('compiled', eng, 'plan');
@@ -817,6 +832,7 @@ const SigilPlan = (() => {
     if (!eng || !eng.song || !hasApp() || !app.sigil) return;
     const p = compile(eng.song, app.sigil, { events: false }), msg = { type: 'sections', sections: p.sections, nSec: p.nSec };
     if (motionSync(eng, p)) msg.auto = autoMsg(p.auto);
+    if (ledgerSync(eng, p)) eng.post({ type: 'evo', ev: Evolve_msg(p.ev) });   // small: a drag on the navigator sends only this
     eng.post(msg, [p.sections.buffer]);
     sendTables(eng, p.spec, p.Ps);
     Hooks.emit('compiled', eng, 'sections');
@@ -931,7 +947,7 @@ const SigilPlan = (() => {
       reverb: reverbSpec(sigil, p.spec, hallWith(song, p.pal, p.spec)), inst: p.inst, levels: o.levels || currentLevels(song),
       // The live engine's own lane table and amounts: a render, whole or stem, moves as the stage does.
       // pass0 starts the evolution further on (a render begins at pass 0, the rite as written).
-      auto: autoMsg(p.auto),
+      auto: autoMsg(p.auto), ev: Evolve_msg(p.ev),
       params: { reverb: eng && eng.params && eng.song === song ? eng.params.reverb : 0.85 * spaceWith(song, p.pal, p.spec), waveOff: waveOffset(),
         motion: p.motion, evolve: p.evolve, pass0: Math.max(0, o.pass0 | 0),
         holdK: o.holdK > 0 ? o.holdK : 1 },

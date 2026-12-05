@@ -71,11 +71,12 @@ const MotionPanel = (() => {
    */
   function spans(eng, pass, si) {
     const a = eng.auto, T = new Float64Array(3), out = [], sec = app.song.sections[si];
-    const { jb, meta, evolve } = eng.moverSet(pass);
+    const { jb, meta, evolve, reach } = eng.moverSet(pass);
     const g0 = Math.max(0, Math.floor(sec.start / a.step)), g1 = Math.min(a.len - 1, Math.ceil(sec.end / a.step));
     for (let j = 0; j < a.n; j++) {
       const ln = meta[j], base = baseOf(eng, jb, j, si);
       SigilDSP.autoPass(a.lanes, jb + j, pass, eng.params.motion ?? 1, evolve, T);
+      T[0] *= reach;                                  // (the ledger's reach this pass, as the core lays it on)
       let lo = base, hi = base;
       if (T[0] !== 0 || T[2] !== 0) {
         lo = Infinity; hi = -Infinity;
@@ -149,7 +150,7 @@ const MotionPanel = (() => {
   /* ── Every frame: read the movers once, and move what can be seen ────── */
 
   let det = null, rows = [], passLbl = null, listEl = null, varLbl = null, varInfo = null;
-  let motionRow = null, evolveRow = null, prevBtn = null, nextBtn = null, freeBtn = null, raysBox = null, evoBox = null;
+  let motionRow = null, prevBtn = null, nextBtn = null, freeBtn = null, raysBox = null;
 
   const panelOpen = () => {
     const dr = document.getElementById('drawer');
@@ -292,9 +293,7 @@ const MotionPanel = (() => {
     if (!motionRow) return;
     const P = patch();
     motionRow.set(P ? P.motion ?? 1 : 1);
-    evolveRow.set(P ? P.evolve ?? 0.5 : 0.5);
-    motionRow.input.disabled = evolveRow.input.disabled = evoBox.input.disabled = !P || !app.sigil;
-    evoBox.input.checked = !P || P.mEvo !== 0;
+    motionRow.input.disabled = !P || !app.sigil;
     raysBox.input.checked = S.rays;
     if (varLbl && P && live()) varLbl.textContent = `motion ${P.mVar | 0}`;
   }
@@ -322,13 +321,7 @@ const MotionPanel = (() => {
     motionRow = UI.slider({ label: 'Motion', min: 0, max: 2, step: 0.01, value: 1, format: pct,
       title: 'How far the movers move. At zero nothing moves, and the sound is the patch alone',
       onInput: (v) => setField('motion', v, 1) });
-    evolveRow = UI.slider({ label: 'Evolution', min: 0, max: 1, step: 0.01, value: 0.5, format: pct,
-      title: 'How much each pass of the rite differs from the one before: on the stage as it loops, and across the passes of a render',
-      onInput: (v) => setField('evolve', v, 0.5) });
 
-    evoBox = UI.check({ label: 'Evolve the movers', checked: true,
-      title: 'Each pass of the rite, the letters take hold of other things to move, or the same over other ranges. Off: they move as written on every pass (Evolution still gathers the arrangement)',
-      onChange: (v) => setField('mEvo', v ? 1 : 0, 1) });
     varLbl = h('output', { class: 'mo-lbl', 'aria-live': 'off' });
     varInfo = UI.note(''); varInfo.classList.add('mo-info');
     prevBtn = UI.button('◀ motion', () => step(-1), { title: 'Another deal of movers for this sigil', 'aria-label': 'Previous motion' });
@@ -341,7 +334,8 @@ const MotionPanel = (() => {
 
     el.append(
       UI.note('The sigil’s letters move the knobs, in time with the pen. Liquids move the wave, fricatives the air, nasals the body, plosives the kit. Each time the rite comes round the letters take hold of other things, or the same over other ranges. A render, whole or in stems, moves exactly as the stage does.'),
-      passLbl, motionRow, evolveRow, evoBox,
+      passLbl, motionRow,
+      h('div', { class: 'sgrow' }, UI.button('Evolution ▸', () => UI.open('evolution'), { title: 'How each pass of the rite differs from the one before: the ledger, its algorithms and amounts' })),
       h('div', { class: 'sgrow mo-var' }, prevBtn, varLbl, nextBtn),
       varInfo, listEl,
       h('div', { class: 'sgrow' }, freeBtn),

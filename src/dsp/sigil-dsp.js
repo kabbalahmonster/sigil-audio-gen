@@ -208,6 +208,39 @@
     const autoEvolve = (au, evolve) => (au && au.evo === 0 ? 0 : evolve);
 
     /**
+     * THE LEDGER (05m Evolve): one block per pass of the rite, hash-chained from the sigil, each holding what that pass
+     * does to the sound at full Evolution. It comes with the plan (and alone, as `evo`, when only it has changed), and
+     * in every render job, so the stage and every render read the same blocks. EV_* are the places in a block (EVS numbers each):
+     *   KEY    the key gene, −1…1 (evoKey turns it, by the Evolution, into a step round the circle of fifths)
+     *   MOT    the motion gene, −1…1: the movers reach 2^(gene · Evolution · 2) as far
+     *   BUS    NBUS numbers: each part's level, in dB at full Evolution
+     *   COL    PSTRIDE numbers: an offset for each section column, at full Evolution (laid over it like a mover, turning at its limits)
+     * Block 0 is the genesis: all zero. A pass past the last block goes round blocks 1… again (evoBlockOf).
+     */
+    const EV_KEY = 0, EV_MOT = 1, EV_BUS = 2, EV_COL = EV_BUS + NBUS, EVS = EV_COL + PSTRIDE;
+    const evoBlockOf = (pass, n) => (n <= 1 || pass <= 0 ? 0 : pass < n ? pass : 1 + ((pass - 1) % (n - 1)));
+    /** The key gene, at an Evolution, as semitones: a step round the circle of fifths (±1 the dominant or subdominant, ±2 a whole step, ±3 a minor third), folded into −5…+6. */
+    function evoKey(gene, evolve) {
+      const k = Math.max(-3, Math.min(3, Math.round(gene * evolve * 4)));
+      let st = ((7 * k) % 12 + 12) % 12;
+      if (st > 6) st -= 12;
+      return st;
+    }
+    /** How far the movers reach on pass `pass` (the ledger's motion gene, at an Evolution): the core and the page alike. */
+    function evoReach(led, pass, evolve) {
+      if (!led || !(evolve > 0)) return 1;
+      const b = evoBlockOf(pass, led.n);
+      return b ? Math.pow(2, led.data[b * EVS + EV_MOT] * Math.min(1, evolve) * 2) : 1;
+    }
+    /** Kinds whose row holds pitches: F (and F0, the glide's start, where it is one), and chord notes in P0… (PITCH_P: how many). */
+    const PITCH_F0 = new Uint8Array(32), PITCH_P = new Uint8Array(32), PITCHED = new Uint8Array(32);
+    [KIND.LEAD, KIND.WAVE, KIND.VOX, KIND.FM, KIND.BOW, KIND.BELL, KIND.PAD, KIND.DRONE,
+      KIND.PLUCK, KIND.MODAL, KIND.ANALOG, KIND.ORGAN, KIND.DX, KIND.BREATH, KIND.FOLD, KIND.CLOUD, KIND.ARC_FM, KIND.ARC_PULSE]
+      .forEach((k) => { PITCHED[k] = 1; PITCH_F0[k] = 1; });
+    PITCHED[KIND.ARC_ARP] = 1;                                     // (its F0 is a decay)
+    PITCH_P[KIND.PAD] = 4; PITCH_P[KIND.ARC_ARP] = 3;
+
+    /**
      * What a pass does to lane `j`: out[0] depth (column units, Motion applied), out[1] morph 0…1
      * between its two curves, out[2] the drift of its resting value (column units).
      * Pass 0 is the rite as written: no morph, no drift, latent lanes asleep. From there Evolve
@@ -1987,6 +2020,9 @@
         this.blockTime = 0; this.onTransport = null; this.waveOff = 0;
         // motion (§5c): the lanes, this pass's scalars for each, and the row they are laid over
         this.au = null; this.motion = 1; this.evolve = 0; this.pass0 = 0; this.auOn = false; this.auB = 0;   // auB: the first lane of this pass's set
+        // evolution (the ledger, 05m): this pass's block, laid over the section row (evOff), the parts (pgT) and the pitch (evPitch)
+        this.led = null; this.evOn = false; this.evOff = new Float64Array(PSTRIDE); this.evPitch = 1; this.evMot = 1; this.evSt = 0; this.evBlk = 0;
+        this.trRow = new Float64Array(STRIDE);
         this.auD = new Float64Array(LANES); this.auM = new Float64Array(LANES); this.auS = new Float64Array(LANES);
         this.auT = new Float64Array(3); this.xr = new Float64Array(PSTRIDE); this.rowS = DEFAULT_PATCH;
         // master (§5d): the chain, each part's trim, the crushers' caps per section, and (offline) the probe
@@ -2052,14 +2088,29 @@
         this.buildSet();
         this.auOn = false;
         this.auB = 0;
+        this.evolveSet();
         if (!au) return;
-        const p = this.pass + this.pass0, T = this.auT, E = autoEvolve(au, this.evolve);
+        const p = this.pass + this.pass0, T = this.auT, E = autoEvolve(au, this.evolve), mul = this.evMot;
         this.auB = autoSetOf(p, au.sets, E) * au.n;
         for (let j = 0; j < au.n; j++) {
           autoPass(au.lanes, this.auB + j, p, this.motion, E, T);
-          this.auD[j] = T[0]; this.auM[j] = T[1]; this.auS[j] = T[2];
+          this.auD[j] = T[0] * mul; this.auM[j] = T[1]; this.auS[j] = T[2];
           if (T[0] !== 0 || T[2] !== 0) this.auOn = true;
         }
+      }
+      /** This pass's block of the ledger, at this Evolution: the columns' offsets, each part's level, the key, the movers' reach. */
+      evolveSet() {
+        const ev = this.led, E = clamp(+this.evolve || 0, 0, 1);
+        this.evOn = false; this.evPitch = 1; this.evMot = 1; this.evSt = 0; this.evBlk = 0; this.evOff.fill(0);
+        if (!ev || E === 0) return;
+        const b = evoBlockOf(this.pass + this.pass0, ev.n), o = b * EVS, D = ev.data;
+        this.evBlk = b;
+        if (b === 0) return;
+        this.evSt = evoKey(D[o + EV_KEY], E);
+        this.evPitch = this.evSt ? Math.pow(2, this.evSt / 12) : 1;
+        this.evMot = evoReach(ev, this.pass + this.pass0, E);
+        for (let k = 0; k < NBUS; k++) { const db = D[o + EV_BUS + k] * E; if (db !== 0) this.pgT[k] *= Math.pow(10, db / 20); }
+        for (let c = 0; c < PSTRIDE; c++) { const x = D[o + EV_COL + c] * E; if (x !== 0) { this.evOff[c] = x; this.evOn = true; } }
       }
       /**
        * The section row in force at `beat`, with this pass's motion laid over it. Sets this.rowS and
@@ -2068,9 +2119,20 @@
        */
       rowAt(beat) {
         const S = this.sec, pb = this.secBase(beat);
-        if (!this.auOn) { this.rowS = S; return pb; }
-        const au = this.au, L = au.lanes, X = this.xr, jb = this.auB;
+        if (!this.auOn && !this.evOn) { this.rowS = S; return pb; }
+        const X = this.xr;
         for (let i = 0; i < PSTRIDE; i++) X[i] = S[pb + i];
+        // the ledger's block first (the pass's own sound), then the movers over it
+        if (this.evOn) {
+          const ev = this.led, off = this.evOff;
+          for (let c = 0; c < PSTRIDE; c++) {
+            if (off[c] === 0 || (ev.gate[c] > 0 && X[c] === 0)) continue;
+            X[c] = autoApply(X[c], off[c], ev.lo[c], ev.hi[c]);
+          }
+        }
+        this.rowS = X;
+        if (!this.auOn) return 0;
+        const au = this.au, L = au.lanes, jb = this.auB;
         for (let j = 0; j < au.n; j++) {
           const d = this.auD[j];
           const off = (d !== 0 ? autoCurve(au.curves, au.len, au.step, jb + j, beat, this.auM[j]) * d : 0) + this.auS[j];
@@ -2147,6 +2209,18 @@
         // where the block boundaries fell: a live note and a rendered one are given the same row.
         const pb = this.rowAt(v.live ? this.beat : src[o]), plan = this.sec;
         this.sec = this.rowS;
+        // the ledger's key: a pitched part (not the kit) is played from a copy of its row with its pitches moved
+        if (this.evPitch !== 1) {
+          const k = (src[o + EV.KIND] | 0) & 255;
+          if (PITCHED[k] && (src[o + EV.BUS] | 0) !== B_DRUMS) {
+            const T = this.trRow, r = this.evPitch;
+            for (let i = 0; i < STRIDE; i++) T[i] = src[o + i];
+            T[EV.F] *= r;
+            if (PITCH_F0[k]) T[EV.F0] *= r;
+            for (let i = 0; i < PITCH_P[k]; i++) T[EV.P0 + i] *= r;
+            src = T; o = 0;
+          }
+        }
         switch ((src[o + EV.KIND] | 0) & 255) {
           case KIND.LEAD: initLead(this, v, src, o, pb, el); break;
           case KIND.WAVE: initWave(this, v, src, o, pb, el, src[o + EV.P0], src[o + EV.P1],
@@ -2272,6 +2346,7 @@
             if (m.keep) this.ptr = this.lower(this.beat);
             else { this.playing = false; this.beat = 0; this.ptr = 0; this.pass = 0; this.regOn = false; this.open = false; }
             if (m.auto !== undefined) this.setAuto(m.auto);
+            if (m.ev !== undefined) this.setLedger(m.ev);
             this.autoSet();
             this.dirtyT = true; break;
           case 'sections':
@@ -2280,6 +2355,7 @@
             if (m.auto !== undefined) { this.setAuto(m.auto); this.autoSet(); }
             break;
           case 'auto': this.setAuto(m.auto); this.autoSet(); break;
+          case 'evo': this.setLedger(m.ev); this.autoSet(); break;
           case 'tables':
             if (m.reset) { this.cube.fill(null); this.anyCell = null; }
             this.installCells(m.cells, m.data); break;
@@ -2366,6 +2442,11 @@
           && a.lanes.length >= sets * a.n * ASTRIDE && a.curves.length >= sets * a.n * 2 * a.len;
         this.au = ok ? { n: a.n | 0, step: +a.step, len: a.len | 0, lanes: a.lanes, curves: a.curves, sets,
           evo: a.evo === 0 || a.evo === false ? 0 : 1 } : null;
+      }
+      /** Install (or clear, with null) the ledger (05m): { n blocks, data (n·EVS), lo, hi, gate (PSTRIDE each) }. */
+      setLedger(e) {
+        this.led = e && e.n > 0 && e.data && e.data.length >= e.n * EVS && e.lo && e.lo.length >= PSTRIDE
+          && e.hi && e.hi.length >= PSTRIDE && e.gate && e.gate.length >= PSTRIDE ? { n: e.n | 0, data: e.data, lo: e.lo, hi: e.hi, gate: e.gate } : null;
       }
       installCells(cells, data) {
         for (let i = 0; i < cells.length; i++) {
@@ -2795,7 +2876,8 @@
           M.kE = 0; M.kN = 0; G.fill(1); lim.gr = 1; lim.tp = 0;
         }
         return { type: 'tick', t, beat: this.beat, pass: this.pass + this.pass0, playing: this.playing, voices: this.act,
-          budget: this.budget, steals: this.steals, nans: this.nans, duck: this.duckG, load, meters, moved, master };
+          budget: this.budget, steals: this.steals, nans: this.nans, duck: this.duckG, load, meters, moved, master,
+          blk: this.evBlk, key: this.evSt };
       }
       /** Run every voice kind briefly so the JIT compiles the hot loops before the first note. */
       warmup() {
@@ -2821,7 +2903,7 @@
       core.command({ type: 'cube', spectra: job.spectra, tilt: job.tilt, density: job.density });
       if (job.reverb) core.command({ type: 'reverb', rt60: job.reverb.rt60, damp: job.reverb.damp, taps: job.reverb.taps });
       core.command({ type: 'plan', events: job.events, count: job.count, sections: job.sections, nSec: job.nSec,
-        total: job.total, bpm: job.bpm, passes: job.passes, auto: job.auto || null, loop: job.loop || null });
+        total: job.total, bpm: job.bpm, passes: job.passes, auto: job.auto || null, ev: job.ev || null, loop: job.loop || null });
       if (job.inst) core.command({ type: 'inst', inst: job.inst });
       core.command({ type: 'levels', levels: job.levels || {}, snap: true });
       core.command(Object.assign({ type: 'params' }, job.params || {}));
@@ -2874,7 +2956,8 @@
     G.SigilDSP = Object.freeze({
       VERSION, BLOCK, TLEN, TLEN1, TIERS, NT, CELL, H, UPPER, FX, FY, NCELL,
       KIND, BUS, BUS_NAMES, BUS_DEFAULT, EV, STRIDE, PA, PSTRIDE, DEFAULT_PATCH,
-      AU, ASTRIDE, LANES, autoPass, autoCurve, autoApply, autoTrend, autoSetOf, autoEvolve, hash01, passSpan, beatsOf, locate,
+      AU, ASTRIDE, LANES, autoPass, autoCurve, autoApply, autoTrend, autoSetOf, autoEvolve,
+      EV_KEY, EV_MOT, EV_BUS, EV_COL, EVS, evoBlockOf, evoKey, evoReach, hash01, passSpan, beatsOf, locate,
       NINST, IST, registerVoice,
       // what an engine in another file needs of this one (sigil-voices.js)
       kit: Object.freeze({ sinAt, tabAt, svfSet, decayOf, coefOf, envStart, common, sat, clamp, NZ, TAU, BLOCK, TLEN, PA, PSTRIDE, EV, KIND, BUS }),

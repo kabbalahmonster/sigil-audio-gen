@@ -8,14 +8,23 @@
 
    LAYERS (back to front)
      ground & vignette → the aether (05n: the movers' interference field,
-     under every visual style) → drifting motes → wheel (circles, ticks, letters,
+     under every visual style) → drifting motes → full-scene visual styles
+     (Hooks 'drawBehind') → the stage's edge → the seal's own dark → wheel (circles, ticks, letters,
      tonic triangle) → rhythm polygons → ghosts of past transformations →
      faint template → fading previous phrase → live stroke + pen →
      note flares → start circle / end bar → centre bindu & snare ripple
      → module overlays (Hooks 'drawPlaying') → charge breath ring → particles
 
-   Lines use ADDITIVE blending with three stroke widths to suggest ink that
-   glows like an ember, without the cost of a blur filter.
+   Lines use ADDITIVE blending with several stroke widths to suggest ink that
+   glows, without the cost of a blur filter.
+
+   THE SEAL IS THE SHOW. Whatever the picture behind it, the seal must burn in front
+   of it, and adding light to a bright picture only washes both out. So contrast is
+   made first, and light second: the picture is darkened behind the wheel (drawPlate),
+   every line of the seal is cut out of it with a dark edge (knock), and only then is
+   the line drawn, white hot at its core. Current then runs through it (drawCurrent):
+   lights round the rim, beads along the path, an arc from each note to its letter,
+   arcs round the rim on the kick. All are functions of the beat.
 
    MODULE SURFACE
      renderer.motes   swapped out by M5 Access (reduced motion)
@@ -24,6 +33,12 @@
      renderer.info    { si, letter, beat } — read by the HUD and by M4/M9
      renderer.field   this frame's Vision reading (05n), or null; also in 'drawPlaying'
      renderer.fieldAmount  how far the movers reach the picture (Tools → Visuals)
+     renderer.aetherScale  how much of the aether a full-scene style leaves showing, 0…1
+     renderer.retro   0, or the height in pixels of the retro picture: renderer.g is then a
+                      Framebuffer pen (06d) and not a canvas. setRetro() to change it
+     renderer.stage   'full' or 'contained'; stageT travels toward it. setStage() to change it
+     'drawBehind'     a layer under the wheel, for a style that is a whole world
+     'afterglow'      { g, w, h, dt }: no rite is playing; let what was there fade
      'drawPlaying'    the overlay hook; push into `lines` so Forget burns you
    ══════════════════════════════════════════════════════════════════════════ */
 
@@ -57,10 +72,19 @@ class Renderer {
         // alpha:false: every frame starts by painting the opaque ground, so the compositor
         // can skip blending this canvas with the page. A free win on software compositing.
         this.g = canvas.getContext('2d', { alpha: false });
-        this.renderScale = 1;        // set by Stage's governor (1 … 0.5)
+        this.real = this.g;          // the canvas's own context, whichever is being drawn on
+        this.retro = 0;              // set by Stage's governor: 0, or the height of the retro picture
+        this.fb = new Framebuffer.Pen({
+          canvas: (cv) => cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data,
+          text: (t, size, font) => this.textBits(t, size, font),
+        });
         this.glyphs = new Map();     // letter sprites (glyph())
         this._pen = null;            // pen-glow sprite (penSprite())
         this.fieldAmount = clamp(+Prefs.get('visual.field', 1), 0, 1.5);
+        this.aetherScale = 1;
+        this.stage = Prefs.get('visual.stage', 'full') === 'contained' ? 'contained' : 'full';
+        this.stageT = this.stage === 'full' ? 1 : 0;   // 0 contained … 1 full; a display setting, and it never touches the music
+        this.plateCv = null; this.edge = null;
         this.field = null;           // Vision's reading of this frame (05n); null when no rite is playing
         this._fr = {};               // its reused storage
         this.aeth = { key: '', W: 0, H: 0, tock: 0, life: 0 };
@@ -69,13 +93,16 @@ class Renderer {
   }
 
   resize(first) {
-    const want = Math.min(window.devicePixelRatio || 1, 2);
-    const px = innerWidth * innerHeight * want * want;
-    const base = px > 1.6e6 ? want * Math.sqrt(1.6e6 / px) : want;
-    this.dpr = base * (this.renderScale || 1);        // CSS keeps the canvas full-size; the GPU/compositor upscales
+    // Whole divisions of the screen's own pixels only. A fractional scale can only be shown smoothed, and that is a blur.
+    const dev = window.devicePixelRatio || 1, W = innerWidth * dev, H = innerHeight * dev;
+    const d = this.retro ? Math.max(1, Math.round(H / this.retro)) : W * H > 4.6e6 ? 2 : 1;
     this.w = innerWidth; this.h = innerHeight;
-    this.cv.width = Math.max(1, Math.round(this.w * this.dpr));
-    this.cv.height = Math.max(1, Math.round(this.h * this.dpr));
+    this.cv.width = Math.max(1, Math.round(W / d));
+    this.cv.height = Math.max(1, Math.round(H / d));
+    this.dpr = this.cv.width / this.w;
+    this.pixelDiv = d;
+    this.cv.style.imageRendering = d > 1 ? 'pixelated' : '';
+    if (this.retro) this.fb.resize(this.cv.width, this.cv.height, this.real);
     this.groundKey = null;
     if (this.glyphs) this.glyphs.clear();
     this._pen = null;
@@ -88,6 +115,39 @@ class Renderer {
     return charging
       ? { cx: w / 2, cy: h / 2,     R: Math.min(w, h) * 0.36 }
       : { cx: w / 2, cy: h * 0.43,  R: Math.min(w * 0.33, h * 0.28) };
+  }
+
+  /** Between the two ways of drawing: `h` the retro picture's height, or 0 for the modern way. */
+  setRetro(h) {
+    h = h | 0;
+    if (h === this.retro) return;
+    this.retro = h;
+    this.g = h ? this.fb : this.real;
+    this.resize(false);
+  }
+  /** The frame, on the screen. Only the retro way has anything left to do: one write, all its pixels at once. */
+  present() {
+    if (this.retro && this.fb.img) this.real.putImageData(this.fb.img, 0, 0);
+  }
+  /** A string's shape, as bits with a clean edge. Asked of the browser once for each string and size. */
+  textBits(t, size, font) {
+    const style = font.replace(/[\d.]+px/, `${size * 2}px`);
+    if (!this.textCv) { this.textCv = document.createElement('canvas'); this.textG = this.textCv.getContext('2d', { willReadFrequently: true }); }
+    const c = this.textG;
+    c.font = style;
+    const w = Math.ceil(c.measureText(t).width) + 4, h = size * 3;
+    if (w < 1) return null;
+    this.textCv.width = w; this.textCv.height = h;
+    c.font = style; c.fillStyle = '#fff'; c.textBaseline = 'alphabetic';
+    c.fillText(t, 2, size * 2);
+    // drawn at twice the size and reduced by majority, so that thin strokes survive and the edge stays hard
+    const d = c.getImageData(0, 0, w, h).data, W = Math.ceil(w / 2), H = Math.ceil(h / 2), bits = new Uint8Array(W * H);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      let s = 0;
+      for (let q = 0; q < 2; q++) for (let p = 0; p < 2; p++) { const X = i * 2 + p, Y = j * 2 + q; if (X < w && Y < h) s += d[(Y * w + X) * 4 + 3]; }
+      bits[j * W + i] = s > 300 ? 1 : 0;
+    }
+    return { w: W, h: H, bits, base: size };
   }
 
   /* ── §7.1 Primitives ───────────────────────────────────────────────── */
@@ -103,17 +163,71 @@ class Renderer {
    */
   strokeGlow(pts, col, alpha, width) {
     if (pts.length < 4) return;
+    if (this.g.isPen) {
+      // The retro way: one hard line, burned to near white, inside a stippled halo. All the glow there ever was, in integers.
+      const g = this.g, wp = clamp(Math.round(width * this.dpr * 1.1), 1, 3);
+      if (alpha > 0.25) g.strokePts(pts, col[0], col[1], col[2], alpha * 0.3, wp + 2);
+      g.strokePts(pts, (col[0] + 510) / 3 | 0, (col[1] + 510) / 3 | 0, (col[2] + 510) / 3 | 0, alpha, wp);
+      return;
+    }
     const g = this.g, p = new Path2D();
     p.moveTo(pts[0], pts[1]);
     for (let i = 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1]);
     g.lineCap = 'round';
     g.lineJoin = 'round';
     const q = this.quality | 0;
-    if (q === 0) { g.strokeStyle = rgba(col, alpha * 0.07); g.lineWidth = width * 7; g.stroke(p); }
-    if (q <= 1) { g.strokeStyle = rgba(col, alpha * 0.2); g.lineWidth = width * 2.6; g.stroke(p); }
-    g.strokeStyle = rgba(col, q >= 2 ? Math.min(1, alpha * 1.25) : alpha);
-    g.lineWidth = width;
+    if (q === 0) { g.strokeStyle = rgba(col, alpha * 0.1); g.lineWidth = width * 9; g.stroke(p); }
+    if (q <= 1) { g.strokeStyle = rgba(col, alpha * 0.3); g.lineWidth = width * 3.6; g.stroke(p); }
+    g.strokeStyle = rgba(col, Math.min(1, alpha * (q >= 2 ? 1.25 : 0.9)));
+    g.lineWidth = width * 1.5;
     g.stroke(p);
+    // The core: the colour burned nearly to white, whatever the quality. It is what makes it read as light and not as paint.
+    g.strokeStyle = `rgba(${(col[0] + 510) / 3 | 0},${(col[1] + 510) / 3 | 0},${(col[2] + 510) / 3 | 0},${Math.min(1, alpha)})`;
+    g.lineWidth = Math.max(0.8, width * 0.62);
+    g.stroke(p);
+  }
+
+  /** Cut a line out of what is behind it: a dark edge, so that what is drawn next stands out against anything. */
+  knock(pts, width, alpha = 0.72) {
+    if (pts.length < 4) return;
+    const g = this.g, op = g.globalCompositeOperation;
+    if (g.isPen) {
+      g.globalCompositeOperation = 'source-over';
+      g.strokePts(pts, 0, 0, 0, 1, clamp(Math.round(width * this.dpr * 0.7), 3, 7));
+      g.globalCompositeOperation = op;
+      return;
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.beginPath();
+    g.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.strokeStyle = `rgba(0,0,0,${alpha})`;
+    g.lineWidth = width;
+    g.stroke();
+    g.globalCompositeOperation = op;
+  }
+
+  /** The seal's ring: cut out, then lit in passes, the core nearly white. */
+  ring(x, y, r, col, a, w) {
+    const g = this.g, q = this.quality | 0, op = g.globalCompositeOperation;
+    const arc = () => { g.beginPath(); g.arc(x, y, Math.max(0.1, r), 0, TAU); };
+    if (g.isPen) {
+      const px = 1 / this.dpr, wp = Math.max(1, Math.round(w * this.dpr));
+      g.globalCompositeOperation = 'source-over';
+      arc(); g.strokeStyle = '#000'; g.lineWidth = (wp + 2) * px; g.stroke();
+      g.globalCompositeOperation = op;
+      arc(); g.strokeStyle = rgba(col, a * 0.36); g.lineWidth = (wp + 2) * px; g.stroke();
+      arc(); g.strokeStyle = `rgba(${(col[0] + 510) / 3 | 0},${(col[1] + 510) / 3 | 0},${(col[2] + 510) / 3 | 0},${Math.min(1, a)})`; g.lineWidth = wp * px; g.stroke();
+      return;
+    }
+    g.globalCompositeOperation = 'source-over';
+    arc(); g.strokeStyle = `rgba(0,0,0,${0.7 * Math.min(1, a)})`; g.lineWidth = w * 4.5; g.stroke();
+    g.globalCompositeOperation = op;
+    if (q === 0) { arc(); g.strokeStyle = rgba(col, a * 0.12); g.lineWidth = w * 8; g.stroke(); }
+    if (q <= 1) { arc(); g.strokeStyle = rgba(col, a * 0.34); g.lineWidth = w * 3; g.stroke(); }
+    arc(); g.strokeStyle = rgba(col, Math.min(1, a)); g.lineWidth = w; g.stroke();
+    arc(); g.strokeStyle = `rgba(${(col[0] + 510) / 3 | 0},${(col[1] + 510) / 3 | 0},${(col[2] + 510) / 3 | 0},${Math.min(1, a * 0.9)})`; g.lineWidth = Math.max(0.7, w * 0.45); g.stroke();
   }
 
   circle(x, y, r, col, a, fill = false, lw = 1) {
@@ -138,35 +252,209 @@ class Renderer {
    * where a melody degree is congruent to the tonic.
    */
   drawWheel(F, letters, T, o) {
-    const g = this.g, L = this.pal.line, A = this.pal.accent, a = o.alpha ?? 1;
-    this.circle(F.cx, F.cy, F.R, L, (0.3 + 0.35 * (o.kick || 0)) * a);
-    this.circle(F.cx, F.cy, F.R * 1.045, L, 0.14 * a);
+    const g = this.g, L = this.pal.line, A = this.pal.accent, a = o.alpha ?? 1, k = o.kick || 0;
+    this.ring(F.cx, F.cy, F.R, L, (0.82 + 0.18 * k) * a, 1.7 + 1.8 * k);
+    this.ring(F.cx, F.cy, F.R * 1.045, L, 0.5 * a, 0.9);
     if (this.quality < 2) {                              // dashed arcs are costly in software raster
       g.setLineDash([1.5, 7]);
-      RINGS.forEach((r) => this.circle(F.cx, F.cy, F.R * r, L, 0.08 * a));
+      RINGS.forEach((r) => this.circle(F.cx, F.cy, F.R * r, L, 0.24 * a));
       g.setLineDash([]);
     }
     g.beginPath();
     for (let j = 0; j < 3; j++) { const [x, y] = polar(j * 7, 1, ID_T, F); j ? g.lineTo(x, y) : g.moveTo(x, y); }
     g.closePath();
-    g.strokeStyle = rgba(L, 0.055 * a); g.lineWidth = 1; g.stroke();
+    g.strokeStyle = rgba(L, 0.17 * a); g.lineWidth = 1; g.stroke();
     g.beginPath();                                       // 21 ticks, ONE stroke call
     for (let s = 0; s < SLOTS; s++) {
       const [x0, y0] = polar(s, 1, T, F), [x1, y1] = polar(s, 1.045, T, F);
       g.moveTo(x0, y0); g.lineTo(x1, y1);
     }
-    g.strokeStyle = rgba(L, 0.28 * a); g.lineWidth = 1; g.stroke();
-    const px = Math.max(10, F.R * 0.062);                // letters: cached sprites, no per-frame shadowBlur
+    g.strokeStyle = rgba(L, 0.85 * a); g.lineWidth = 1.5; g.stroke();
+    const px = this.letterPx(F), any = !!o.set;
+    if (g.isPen) {
+      // Retro: each letter a hard shape on black. It is what the eye is meant to find first.
+      const P = 1 / this.dpr;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${px}px ${SERIF}`;
+      for (let s = 0; s < SLOTS; s++) {
+        const letter = letters[s], cur = o.current === letter, inS = o.set && o.set.has(letter), [lx, ly] = polar(s, this.letterR(F), T, F);
+        if (cur || inS) { g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.beginPath(); g.arc(lx, ly, px * 0.66, 0, TAU); g.fill(); g.globalCompositeOperation = 'lighter'; }
+        const c = cur ? [255, 255, 255] : inS ? L : L, al = (cur || inS ? 1 : any ? 0.42 : 0.7) * a;
+        g.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${al.toFixed(2)})`;
+        g.fillText(letter, lx, ly);
+        if (cur) this.circle(lx, ly, px * (0.72 + 0.12 * k), A, a, false, P);
+      }
+      g.globalCompositeOperation = 'lighter';
+      return;
+    }
+    // A dark plate behind each letter that matters, so that it stands on nothing but itself.
+    g.globalCompositeOperation = 'source-over';
+    g.beginPath();
+    for (let s = 0; s < SLOTS; s++) {
+      if (!(o.current === letters[s] || (o.set && o.set.has(letters[s])))) continue;
+      const [lx, ly] = polar(s, 1.15, T, F);
+      g.moveTo(lx + px * 0.86, ly); g.arc(lx, ly, px * 0.86, 0, TAU);
+    }
+    g.fillStyle = `rgba(0,0,0,${0.68 * a})`; g.fill();
+    g.globalCompositeOperation = 'lighter';
     for (let s = 0; s < SLOTS; s++) {
       const letter = letters[s], cur = o.current === letter, inS = o.set && o.set.has(letter);
-      const [lx, ly] = polar(s, 1.15, T, F);
-      const sp = this.glyph(letter, cur ? A : L, cur, px), w = sp.w * (px / sp.px);
-      g.globalAlpha = clamp((cur ? 1 : inS ? 0.62 : 0.16) * a, 0, 1);
+      const [lx, ly] = polar(s, 1.15, T, F), size = cur ? px * (1.28 + 0.14 * k) : px;
+      const sp = this.glyph(letter, cur ? A : L, cur || inS, size), w = sp.w * (size / sp.px);
+      g.globalAlpha = clamp((cur || inS ? 1 : any ? 0.52 : 0.7) * a, 0, 1);
       g.drawImage(sp.cv, lx - w / 2, ly - w / 2, w, w);
+      if (cur) {
+        // The letter the pen is at: lit a second time in white, and ringed.
+        const hot = this.glyph(letter, [255, 250, 240], false, size);
+        g.globalAlpha = a; g.drawImage(hot.cv, lx - hot.w * (size / hot.px) / 2, ly - hot.w * (size / hot.px) / 2, hot.w * (size / hot.px), hot.w * (size / hot.px));
+        g.globalAlpha = 1;
+        this.circle(lx, ly, size * (0.95 + 0.25 * k), A, 0.95 * a, false, 1.6);
+      }
     }
     g.globalAlpha = 1;
   }
-  
+
+  /** How large the wheel's letters are drawn. */
+  letterPx(F) { return Math.max(12, F.R * 0.082, this.retro ? 10 / this.dpr : 0); }
+
+  /** How far out the letters stand, in radii: where a retro letter is large against the wheel, it stands clear of the rim. */
+  letterR(F) { return this.retro ? Math.max(1.15, 1.07 + (this.letterPx(F) * 0.66) / F.R) : 1.15; }
+
+  /** A letter kindled, in whichever way of drawing is in use. */
+  kindle(letter, x, y, px, col, alpha) {
+    const g = this.g;
+    if (g.isPen) {
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${px}px ${SERIF}`;
+      g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${Math.min(1, alpha).toFixed(2)})`;
+      g.fillText(letter, x, y);
+      return;
+    }
+    const sp = this.glyph(letter, col, true, px), w = sp.w * (px / sp.px);
+    g.globalAlpha = clamp(alpha, 0, 1);
+    g.drawImage(sp.cv, x - w / 2, y - w / 2, w, w);
+    g.globalAlpha = 1;
+  }
+
+  /* ── §7.2b The stage's edge, and the seal's own dark ───────────────── */
+
+  /** Contained or full screen. `now` lands at once; otherwise the picture travels there. */
+  setStage(s, now = false) {
+    this.stage = s === 'contained' ? 'contained' : 'full';
+    Prefs.set('visual.stage', this.stage);
+    if (now) this.stageT = this.stage === 'full' ? 1 : 0;
+  }
+
+  /**
+   * What is outside the contained disk: the ground again, drawn over whatever the picture and the aether put there, with a soft edge.
+   * One sprite, scaled, so that the disk can open and close while the picture plays at no more than a blit's cost.
+   */
+  drawStageEdge(F, w, h) {
+    if (this.stageT >= 0.995 || typeof Visions === 'undefined') return;
+    const g = this.g, vp = Visions.viewport(this.stageT, w, h, F), key = this.pal.bg, N = 256;
+    if (g.isPen) {
+      const k = this.dpr;
+      g.outside(F.cx * k, F.cy * k, vp.hole * 0.94 * k, Math.max(4, vp.hole * 0.12 * k), key);
+      const c = 1 - this.stageT;
+      if (c > 0.02) this.circle(F.cx, F.cy, vp.hole * 0.985, this.pal.accent, 0.5 * c, false, 1 / k);
+      return;
+    }
+    let E = this.edge;
+    if (!E || E.key !== key) {
+      const cv = E ? E.cv : document.createElement('canvas');
+      cv.width = cv.height = N;
+      const c = cv.getContext('2d'), img = c.createImageData(N, N), d = img.data, col = [parseInt(key.slice(1, 3), 16), parseInt(key.slice(3, 5), 16), parseInt(key.slice(5, 7), 16)];
+      for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o += 4) {
+        const q = clamp((Math.hypot(i + 0.5 - N / 2, j + 0.5 - N / 2) / (N / 2) - 0.78) / 0.22, 0, 1);
+        d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * q * q * (3 - 2 * q);
+      }
+      c.putImageData(img, 0, 0);
+      E = this.edge = { cv, key };
+    }
+    const half = vp.hole / 0.89, x0 = F.cx - half, y0 = F.cy - half, x1 = F.cx + half, y1 = F.cy + half;
+    g.globalCompositeOperation = 'source-over';
+    g.imageSmoothingEnabled = true;
+    g.drawImage(E.cv, x0, y0, half * 2, half * 2);
+    g.fillStyle = key;
+    if (y0 > 0) g.fillRect(0, 0, w, y0 + 0.5);
+    if (y1 < h) g.fillRect(0, y1 - 0.5, w, h - y1 + 0.5);
+    if (x0 > 0) g.fillRect(0, y0, x0 + 0.5, y1 - y0);
+    if (x1 < w) g.fillRect(x1 - 0.5, y0, w - x1 + 0.5, y1 - y0);
+    g.globalCompositeOperation = 'lighter';
+    // and a fine rim to the disk, fading as it opens
+    const c = 1 - this.stageT;
+    if (c > 0.02) { this.circle(F.cx, F.cy, vp.hole * 0.985, this.pal.accent, 0.32 * c, false, 1); this.circle(F.cx, F.cy, vp.hole * 0.985, this.pal.line, 0.1 * c, false, 4); }
+  }
+
+  /** The picture darkened behind the wheel, most at the middle, nothing past the letters: the seal's own dark. */
+  drawPlate(F) {
+    const g = this.g;
+    if (g.isPen) { const k = this.dpr; g.plate(F.cx * k, F.cy * k, F.R * 1.32 * k, 0.8); return; }
+    if (!this.plateCv) {
+      const N = 256, cv = document.createElement('canvas');
+      cv.width = cv.height = N;
+      const c = cv.getContext('2d'), img = c.createImageData(N, N), d = img.data;
+      for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o += 4) {
+        const r = (Math.hypot(i + 0.5 - N / 2, j + 0.5 - N / 2) / (N / 2)) * 1.5;      // in radii of the wheel
+        const t = clamp((1.42 - r) / 0.42, 0, 1);
+        d[o + 3] = 255 * (r < 1 ? 0.74 - 0.1 * r : 0.64) * t * t * (3 - 2 * t);
+      }
+      c.putImageData(img, 0, 0);
+      this.plateCv = cv;
+    }
+    const R = F.R * 1.5;
+    g.globalCompositeOperation = 'source-over';
+    g.imageSmoothingEnabled = true;
+    g.drawImage(this.plateCv, F.cx - R, F.cy - R, R * 2, R * 2);
+    g.globalCompositeOperation = 'lighter';
+  }
+
+  /**
+   * Current in the seal. All of it a function of the beat (`abs`, unbroken across the passes) and of the score, so it stops
+   * when the sound stops, and lands right after a seek. Under reduced motion it is not drawn at all.
+   */
+  drawCurrent(F, T, beat, abs, song, sig, ph, kp) {
+    const g = this.g, L = this.pal.line, A = this.pal.accent, q = this.quality | 0;
+    // Three lights chasing round the rim, a little faster when the kick lands.
+    for (let k = 0; k < 3; k++) {
+      const a0 = abs * 0.62 + (k * TAU) / 3 - Math.PI / 2 + (F.base || 0), len = 0.32 + 0.1 * kp;
+      g.lineCap = 'round';
+      g.beginPath(); g.arc(F.cx, F.cy, F.R, a0, a0 + len);
+      g.strokeStyle = rgba(A, 0.34); g.lineWidth = 7; g.stroke();
+      g.beginPath(); g.arc(F.cx, F.cy, F.R, a0 + len * 0.45, a0 + len);
+      g.strokeStyle = rgba(A, 1); g.lineWidth = 2.6; g.stroke();
+      g.beginPath(); g.arc(F.cx, F.cy, F.R, a0 + len * 0.85, a0 + len);
+      g.strokeStyle = 'rgba(255,250,240,1)'; g.lineWidth = 2.2; g.stroke();
+    }
+    if (typeof Visions === 'undefined') return;
+    // Beads of light running the whole path of the sigil, so the seal is alive where the pen is not.
+    const n = sig.nodes.length - 1;
+    if (q < 2 && n > 1) for (let k = 0; k < 3; k++) {
+      const pts = tracePoints(sig.nodes, sig.curves, T, F, mod(abs * 0.5 + (k * n) / 3, n)), m = pts.length;
+      if (m < 4) continue;
+      this.strokeGlow(pts.slice(Math.max(0, m - 18)), A, 0.95, 1);
+      this.circle(pts[m - 2], pts[m - 1], 2.8, [255, 250, 240], 1, true);
+    }
+    // An arc from each note, as it sounds, out to the letter it belongs to: what is sung is seen to reach the wheel.
+    for (const nd of ph.path) {
+      const age = beat - nd.beat;
+      if (age < 0 || age >= 0.42) continue;
+      const [x0, y0] = nodeXY(nd, T, F), [x1, y1] = polar(nd.slot, 1.11, T, F), seed = Math.round(nd.beat * 32) ^ (nd.slot * 977);
+      const flick = 0.55 + 0.45 * Visions.u01(seed, Math.floor(beat * 24), 5), v = (1 - age / 0.42) * flick;
+      this.strokeGlow(Visions.bolt(seed, x0, y0, x1, y1, 4, 0.13).main, A, v, 1);
+    }
+    // The kick: arcs leap along the rim, for as long as it rings.
+    if (kp > 0.3 && q < 2) {
+      const K = song.kicks;
+      let lo = 0, hi = K.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (K[m] <= beat) lo = m + 1; else hi = m; }
+      const seed = lo > 0 ? Math.round(K[lo - 1] * 16) : 0;
+      for (let i = 0; i < 4; i++) {
+        const th = Visions.u01(seed, i, 1) * TAU, sp = 0.18 + 0.3 * Visions.u01(seed, i, 2), r0 = 1.0 + 0.03 * Visions.u01(seed, i, 3);
+        const P = (a, r) => [F.cx + Math.sin(a) * F.R * r, F.cy - Math.cos(a) * F.R * r], [a, b] = P(th, r0), [c, d] = P(th + sp, r0);
+        this.strokeGlow(Visions.bolt(seed + i * 31, a, b, c, d, 4, 0.2).main, L, (kp - 0.3) * 1.3, 0.9);
+      }
+    }
+  }
+
   /** A letter rendered once (per colour, glow and quarter-octave size) and reused as an image. */
   glyph(letter, col, glow, px) {
     const size = Math.pow(2, Math.ceil(Math.log2(px) * 4) / 4);
@@ -262,20 +550,30 @@ class Renderer {
     // The ground and vignette never change between frames. Rasterising a
     // full-screen radial gradient every frame is the single most expensive
     // thing we were doing on a software compositor, so cache it and blit.
-    this.paintGround(w, h, F);
-    g.drawImage(this.groundCv, 0, 0, w, h);
+    if (this.retro) this.fb.clear(this.pal.bg);          // flat: an old machine has no vignette, and no call for one
+    else {
+      this.paintGround(w, h, F);
+      g.drawImage(this.groundCv, 0, 0, w, h);
+    }
 
     g.globalCompositeOperation = 'lighter';   // everything from here glows
+
+    // The stage travels: quickly at first and settling, about three quarters of a second. Less motion: it is simply there.
+    const stageTo = this.stage === 'full' ? 1 : 0, still = typeof Access !== 'undefined' && Access.reduced && Access.reduced();
+    if (still) this.stageT = stageTo;
+    else { this.stageT += (stageTo - this.stageT) * (1 - Math.pow(0.0015, dt)); if (Math.abs(stageTo - this.stageT) < 0.002) this.stageT = stageTo; }
 
     this.field = app.mode === 'playing' ? this.sense(app) : null;
     this.drawAether(this.field, w, h, F, dt);
     this.drawMotes(this.field, w, h, F, dt);
+    if (app.mode !== 'playing') Hooks.emit('afterglow', { g, w, h, dt, F, stage: this.stageT });
+    if (app.mode === 'burning') this.drawStageEdge(F, w, h);
 
     if (app.mode === 'idle') {
       F.base = 0;
       // The alphabetical wheel, turning slowly, waiting for a desire.
       this.drawWheel(F, CONSONANTS, { phi: now * 0.02, s: 1 },
-                     { alpha: 0.55 + 0.1 * Math.sin(now * 0.6) });
+                     { alpha: 0.34 + 0.06 * Math.sin(now * 0.6) });
     }
     else if (app.mode === 'reducing') this.drawReducing(app, now);
     else if (app.mode === 'playing')  this.drawPlaying(app, dt);
@@ -318,17 +616,21 @@ class Renderer {
    */
   drawAether(fr, w, h, F, dt) {
     const g = this.g, A = this.aeth;
+    if (!(this.aetherScale > 0)) return;
     if (!fr || !(fr.amount > 0)) {
       // Forget, or a stop: what was there fades, over a second and a bit, with the embers.
-      if (A.cv && A.life > 0 && this.fieldAmount > 0) {
+      const shown = this.retro ? A.rs : A.cv;
+      if (shown && A.life > 0 && this.fieldAmount > 0) {
         A.life = Math.max(0, A.life - dt / 1.3);
-        g.globalAlpha = A.life;
-        g.drawImage(A.cv, 0, 0, w, h);
+        g.globalAlpha = A.life * this.aetherScale;
+        g.drawImage(shown, 0, 0, w, h);
         g.globalAlpha = 1;
       }
       return;
     }
-    const q = this.quality | 0, W = q === 0 ? 192 : q === 1 ? 128 : 80, H = Math.max(8, Math.round((W * h) / Math.max(1, w)));
+    const q = this.quality | 0;
+    if (this.retro) { this.drawAetherRetro(fr, w, h, F); return; }
+    const W = q === 0 ? 192 : q === 1 ? 128 : 80, H = Math.max(8, Math.round((W * h) / Math.max(1, w)));
     if (!A.cv || A.W !== W || A.H !== H) {
       A.cv = A.cv || document.createElement('canvas');
       A.cv.width = W; A.cv.height = H; A.W = W; A.H = H;
@@ -361,7 +663,29 @@ class Renderer {
     }
     A.life = 1;
     g.imageSmoothingEnabled = true;
+    g.globalAlpha = this.aetherScale;
     g.drawImage(A.cv, 0, 0, w, h);
+    g.globalAlpha = 1;
+  }
+
+  /** The aether the retro way: worked out in pixels twice the size of the picture's, a few times a second, its contours left hard and dithered. */
+  drawAetherRetro(fr, w, h, F) {
+    const g = this.g, A = this.aeth, W = Math.max(8, this.fb.W >> 1), H = Math.max(8, this.fb.H >> 1), R = Math.max(1, F.R);
+    if (!A.rs || A.rs.W !== W || A.rs.H !== H) { A.rs = { px: new Uint32Array(W * H), W, H }; A.buf = new Float32Array(W * H); A.W = W; A.H = H; A.tock = 0; }
+    if (A.tock++ % 4 === 0) {
+      const view = { W, H, x0: -F.cx / R, y0: -F.cy / R, sx: w / (W - 1) / R, sy: h / (H - 1) / R };
+      Vision.aether(fr, view, A.buf);
+      const px = A.rs.px, buf = A.buf, c1 = this.pal.accent, c2 = this.pal.line, cos = Math.cos;
+      for (let i = 0; i < buf.length; i++) {
+        const v = buf[i], c = v > 0 ? c1 : c2, m = v > 0 ? v : -v * 0.6, band = 0.5 + 0.5 * cos(v * 5.5), k = (m / (1 + m * 0.9)) * band * band * 0.42;
+        px[i] = (0xff000000 | (((c[2] * k) | 0) << 16) | (((c[1] * k) | 0) << 8) | ((c[0] * k) | 0)) >>> 0;
+      }
+      Framebuffer.dither(px, W, H, 10);
+    }
+    A.life = 1;
+    g.globalAlpha = this.aetherScale;
+    g.drawImage(A.rs, 0, 0, w, h);
+    g.globalAlpha = 1;
   }
 
   /**
@@ -377,7 +701,7 @@ class Renderer {
       if (this._dustKey !== fr.src.auto.key.split('|')[0]) { this._dustKey = fr.src.auto.key.split('|')[0]; this._dust = Vision.dust(fr.src.sigil, M.length || 70); }
       dust = this._dust;
     }
-    const lit = dust && A.buf && fr.amount > 0, turn = dust ? fr.twist * 0.09 : 0, ct = Math.cos(turn), st = Math.sin(turn), push = dust ? 1 + fr.swell * 0.05 : 1;
+    const lit = dust && A.buf && fr.amount > 0 && this.aetherScale > 0, turn = dust ? fr.twist * 0.09 : 0, ct = Math.cos(turn), st = Math.sin(turn), push = dust ? 1 + fr.swell * 0.05 : 1;
     for (let i = 0; i < M.length; i++) {
       const m = M[i];
       let al;
@@ -486,6 +810,11 @@ class Renderer {
 
     const lines = [];   // everything burnable, collected for burn()
 
+    // A style that is a whole world goes under the seal, not over it.
+    Hooks.emit('drawBehind', { r: this, g: this.g, F, T, beat, song, sig, ph, pi, sec, si, kp, sp, app, field: this.field, cur });
+    this.drawStageEdge(F, this.w, this.h);
+    this.drawPlate(F);
+
     this.drawWheel(F, sig.wheel, T, { alpha: 1, kick: kp, set: sig.letterSet, current: cur.letter });
     // The polygons of the rhythm actually being played: a section's own (05c turns them with
     // the sigil), or the song's when the composer's bars are in use.
@@ -499,13 +828,14 @@ class Renderer {
       if (seen.has(s.key)) continue;
       seen.add(s.key);
       const pts = tracePoints(sig.nodes, sig.curves, view(s.Tdisp, true), F, sig.nodes.length - 1);
-      this.strokeGlow(pts, L, 0.12 * outroFade, 0.8);
+      this.strokeGlow(pts, L, 0.16 * outroFade, 0.8);
       lines.push(pts);
     }
 
     // The template: where the pen is going.
     const full = tracePoints(ph.seq, ph.curves, T, F, ph.seq.length - 1);
-    this.strokeGlow(full, L, 0.06, 0.8);
+    this.knock(full, 4.5, 0.6);
+    this.strokeGlow(full, L, 0.34, 0.95);
     lines.push(full);
 
     // The previous phrase, fading over 3 beats.
@@ -513,13 +843,15 @@ class Renderer {
       const fa = 1 - (beat - ph.start) / 3;
       if (fa > 0) {
         const prev = song.phrases[pi - 1];
-        this.strokeGlow(tracePoints(prev.seq, prev.curves, T, F, prev.seq.length - 1), L, 0.5 * fa, 1.2);
+        this.strokeGlow(tracePoints(prev.seq, prev.curves, T, F, prev.seq.length - 1), L, 0.7 * fa, 1.5);
       }
     }
 
     // The live stroke.
     const pts = tracePoints(ph.seq, ph.curves, T, F, prog);
-    this.strokeGlow(pts, L, 0.95, 1.2 + 0.25 * sec.intensity);
+    const liveW = 1.5 + 0.12 * sec.intensity + 0.4 * kp;
+    this.knock(pts, liveW * 4.2, 0.8);
+    this.strokeGlow(pts, L, 1, liveW);
     lines.push(pts);
     this.drawTerminals(pts, F, 1, prog >= ph.seq.length - 1);
 
@@ -528,18 +860,23 @@ class Renderer {
     const sung = sec.voice !== 'none';
     ph.path.forEach((n) => {
       const [x, y] = nodeXY(n, T, F), age = beat - n.beat;
-      this.circle(x, y, 1.7, L, 0.45, true);
+      this.circle(x, y, 2.6, L, 0.92, true);
       if (sung && age >= 0 && age < 2) {
         const q = age / 2;
-        this.circle(x, y, 3 + F.R * 0.07 * q, A, 0.7 * (1 - q), false, 1.2);
+        this.circle(x, y, 4 + F.R * 0.1 * q, A, 1 - q, false, 1.8);
+        if (q < 0.25) this.circle(x, y, 5 * (1 - q * 4) + 2, [255, 250, 240], 1 - q * 4, true);
       }
     });
 
     // The pen: a radial glow, a white-hot tip, and a trail of sparks.
     const px = pts[pts.length - 2], py = pts[pts.length - 1];
     const frac = prog - Math.floor(prog);
-    this.g.drawImage(this.penSprite(A), px - 16, py - 16, 32, 32);
-    this.circle(px, py, 2.2, [255, 250, 240], 0.95, true);
+    const penR = 26 + 14 * kp;
+    this.g.drawImage(this.penSprite(A), px - penR, py - penR, penR * 2, penR * 2);
+    this.g.drawImage(this.penSprite(A), px - penR * 0.5, py - penR * 0.5, penR, penR);
+    this.circle(px, py, 3.4 + 1.6 * kp, [255, 250, 240], 1, true);
+
+    if (!(this.field && this.field.still) && typeof Visions !== 'undefined') this.drawCurrent(F, T, beat, this.field ? this.field.abs : beat, song, sig, ph, kp);
 
     if (frac > 0.02 && frac < 0.98 && Math.random() < 0.8) {
       this.spawn(px, py, {
@@ -552,8 +889,8 @@ class Renderer {
     }
 
     // Centre bindu (kick) and snare ripple.
-    this.circle(F.cx, F.cy, 1.8 + kp * 3, A, 0.5 + kp * 0.5, true);
-    if (sp > 0.02) this.circle(F.cx, F.cy, F.R * (0.1 + (1 - sp) * 0.95), L, 0.16 * sp, false, 1);
+    this.circle(F.cx, F.cy, 2.6 + kp * 5, A, 0.75 + kp * 0.25, true);
+    if (sp > 0.02) this.circle(F.cx, F.cy, F.R * (0.1 + (1 - sp) * 0.95), L, 0.42 * sp, false, 1.4);
 
     /* Extension point: modules draw on top (fusion voices, session ring…).
        They may push into `lines` so that Forget burns their strokes too. */
@@ -595,7 +932,7 @@ class Renderer {
 
     const a = clamp(1 - e / 1.3, 0, 1);
     if (a > 0 && this.burnLines) {
-      for (const pts of this.burnLines) this.strokeGlow(pts, this.pal.accent, 0.7 * a, 1.2);
+      for (const pts of this.burnLines) this.strokeGlow(pts, this.pal.accent, 0.8 * a, 1.5);
     }
   }
 }

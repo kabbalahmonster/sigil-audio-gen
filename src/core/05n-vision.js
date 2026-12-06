@@ -232,6 +232,7 @@ const Vision = (() => {
     const M = fr.mirror || (fr.mirror = [1, 0, 0, 0]);
     for (let m = 1; m < 4; m++) M[m] = (was > m ? 1 : 0) + ((fold > m ? 1 : 0) - (was > m ? 1 : 0)) * into;
     fr.fold = fold;
+    fr.setFrom = pass > 0 ? setOf(src, pass - 1) : set;   // the set the last pass played (Visions crosses from it to this)
     fr.petals = src.deal.petals + fold - 1;
     fr.petalsFrom = src.deal.petals + was - 1;
     fr.petalMix = into;

@@ -273,12 +273,9 @@ const MotionPanel = (() => {
 
   /** The letter itself, kindled: a halo as wide as the mover is busy, and the letter lit. */
   function kindle(r, g, F, T, s) {
-    const A = r.pal.accent, [x, y] = polar(s.slot, 1.15, T, F), e = s.e;
-    r.circle(x, y, F.R * (0.05 + 0.055 * e), A, 0.18 + 0.5 * e, false, 1 + e);
-    const px = Math.max(10, F.R * 0.062) * (1 + 0.22 * e), sp = r.glyph(s.letter, A, true, px), w = sp.w * (px / sp.px);
-    g.globalAlpha = clamp(0.25 + 0.75 * e, 0, 1);
-    g.drawImage(sp.cv, x - w / 2, y - w / 2, w, w);
-    g.globalAlpha = 1;
+    const A = r.pal.accent, [x, y] = polar(s.slot, r.letterR(F), T, F), e = s.e;
+    r.circle(x, y, Math.max(F.R * (0.062 + 0.055 * e), r.retro ? r.letterPx(F) * 0.72 : 0), A, 0.34 + 0.6 * e, false, r.retro ? 1 / r.dpr : 1.2 + e);
+    r.kindle(s.letter, x, y, r.letterPx(F) * (g.isPen ? 1 : 1 + 0.22 * e), A, 0.25 + 0.75 * e);
   }
 
   Hooks.on('drawPlaying', ({ r, g, F, T, lines, field }) => {
@@ -288,8 +285,8 @@ const MotionPanel = (() => {
       const s = field.sources[j];
       if (s.quiet || st.rest[j]) {
         // A letter at rest, or asleep until a later pass: a small ring round it, so that it can be seen to be waiting.
-        const [x, y] = polar(s.slot, 1.15, T, F);
-        r.circle(x, y, F.R * 0.05, r.pal.line, 0.16, false, 1);
+        const [x, y] = polar(s.slot, r.letterR(F), T, F);
+        r.circle(x, y, Math.max(F.R * 0.05, r.retro ? r.letterPx(F) * 0.66 : 0), r.pal.line, 0.16, false, 1);
         continue;
       }
       kindle(r, g, F, T, s);

@@ -7,27 +7,32 @@
      2. score cursor: events that became AUDIBLE since last frame → Hooks 'notes'
      3. Hooks 'frame' (per-frame logic for modules; no drawing)
      4. renderer.draw → HUD → overlay layers (Stage.add)
-     5. governor: if frames run long, climb the LADDER (glow → resolution →
-        30 fps); step back down after sustained headroom, with backoff so it
-        cannot oscillate.
+     5. governor: if frames run long, climb the LADDER (glow → retro, in ever fewer
+        and larger pixels → 30 fps); step back down after sustained headroom, with
+        backoff so it cannot oscillate. It never shrinks a smoothed picture: past
+        the first two rungs the whole frame is drawn by the Framebuffer (06d), in
+        exact whole-number pixels, shown crisp. `rh` is that picture's height.
    The governor emits the existing Hooks 'budget' (renderer + m13 obey it).
    ══════════════════════════════════════════════════════════════════════════ */
 const Stage = (() => {
   'use strict';
   const LADDER = [
-    { q: 0, s: 1,    fps: 0,  label: 'full' },
-    { q: 1, s: 1,    fps: 0,  label: 'lighter glow' },
-    { q: 1, s: 0.85, fps: 0,  label: 'lighter glow · 85% res' },
-    { q: 1, s: 0.72, fps: 0,  label: 'lighter glow · 72% res' },
-    { q: 2, s: 0.72, fps: 0,  label: 'minimal glow · 72% res' },
-    { q: 2, s: 0.6,  fps: 0,  label: 'minimal glow · 60% res' },
-    { q: 2, s: 0.5,  fps: 30, label: 'minimal · 50% res · 30 fps' },
+    { q: 0, rh: 0,   fps: 0,  label: 'hi-fi' },
+    { q: 1, rh: 0,   fps: 0,  label: 'hi-fi, lighter glow' },
+    { q: 2, rh: 360, fps: 0,  label: 'retro, 360 lines' },
+    { q: 2, rh: 270, fps: 0,  label: 'retro, 270 lines' },
+    { q: 2, rh: 180, fps: 0,  label: 'retro, 180 lines' },
+    { q: 2, rh: 180, fps: 30, label: 'retro, 180 lines · 30 fps' },
   ];
+  /** What the listener asks for: 'auto' lets the governor roam, 'hifi' keeps it above the retro rungs, 'retro' keeps it on them. */
+  const RANGE = { auto: [0, 5], hifi: [0, 1], retro: [2, 5] };
   const S = {
     adaptive: Prefs.get('stage.adaptive', true),
     fps: +Prefs.get('stage.fps', 0) || 0,
     rung: clamp(Prefs.get('stage.rung', 0) | 0, 0, LADDER.length - 1),
+    craft: RANGE[Prefs.get('stage.craft', 'auto')] ? Prefs.get('stage.craft', 'auto') : 'auto',
   };
+  S.rung = clamp(S.rung, RANGE[S.craft][0], RANGE[S.craft][1]);
   const st = { interval: 16.7, cost: 0, worst: 0, bad: 0, good: 0, settle: 800, upWait: 6000, lastUp: -1e9, clock: 0 };
   const F = { now: 0, dt: 16.7, frame: 0, t: 0, beat: 0, playing: false, quality: 0, scale: 1 };
   const layers = [];
@@ -58,12 +63,12 @@ const Stage = (() => {
   /* ── governor ── */
   function apply() {
     const L = LADDER[S.rung];
-    F.quality = L.q; F.scale = L.s;
-    if (typeof renderer !== 'undefined' && renderer.renderScale !== L.s) { renderer.renderScale = L.s; renderer.resize(false); }
+    F.quality = L.q; F.scale = 1;
+    if (typeof renderer !== 'undefined') renderer.setRetro(L.rh);
     if (L.q !== lastQ) { lastQ = L.q; Hooks.emit('budget', L.q); }
   }
   function setRung(r) {
-    r = clamp(r | 0, 0, LADDER.length - 1);
+    r = clamp(r | 0, RANGE[S.craft][0], RANGE[S.craft][1]);
     if (r === S.rung) return;
     const up = r < S.rung;
     if (!up && st.clock - st.lastUp < 4000) st.upWait = Math.min(st.upWait * 2, 120000);  // failed climb: wait longer
@@ -81,13 +86,16 @@ const Stage = (() => {
     if (!S.adaptive) return;
     if (st.settle > 0) { st.settle -= dt; return; }
     const target = 1000 / (S.fps || LADDER[S.rung].fps || 60);
-    const over = st.interval > target * 1.3 || st.cost > target * 0.55;
-    const under = st.interval < target * 1.1 && st.cost < target * 0.3;
+    // Hi-fi, what JavaScript spends is only part of it: the rasteriser runs after. Retro, it is nearly all of it, so it may spend far more.
+    const raster = !LADDER[S.rung].rh;
+    const over = st.interval > target * (raster ? 1.3 : 1.5) || st.cost > target * (raster ? 0.55 : 1.3);   // (40 fps of crisp pixels is better than a locked 30)
+    const under = st.interval < target * 1.1 && st.cost < target * (raster ? 0.3 : 0.5);
     if (over) { st.bad += dt; st.good = 0; }
     else if (under) { st.good += dt; st.bad = Math.max(0, st.bad - dt); }
     else { st.good = 0; st.bad = Math.max(0, st.bad - dt * 0.5); }
-    if (st.bad > 1500 && S.rung < LADDER.length - 1) setRung(S.rung + 1);
-    else if (st.good > st.upWait && S.rung > 0) setRung(S.rung - 1);
+    if (st.bad > 1500 && S.rung < RANGE[S.craft][1]) setRung(S.rung + 1);
+    // Going from retro back to hi-fi is a change of look, not a small step: it wants a long clear run first. A few good seconds are not enough.
+    else if (st.good > (S.rung === 2 ? Math.max(st.upWait, 45000) : st.upWait) && S.rung > RANGE[S.craft][0]) setRung(S.rung - 1);
   }
 
   /* ── the loop ── */
@@ -109,6 +117,7 @@ const Stage = (() => {
       renderer.draw(app);
       updateHUD();
       for (const L of layers) L.fn(F, renderer.g);
+      renderer.present();
     } catch (e) {
       if (!errShown) { errShown = true; console.error('[frame]', e); }
     }
@@ -132,6 +141,15 @@ const Stage = (() => {
     setAdaptive(v) { S.adaptive = !!v; Prefs.set('stage.adaptive', S.adaptive); if (!S.adaptive) setRung(0); },
     setFps(v) { S.fps = v | 0; Prefs.set('stage.fps', S.fps); st.settle = 800; },
     setRung,
+    get craft() { return S.craft; },
+    /** Auto, hi-fi or retro. The picture changes at once; the governor keeps to that part of the ladder from then on. */
+    setCraft(c) {
+      if (!RANGE[c] || c === S.craft) return;
+      S.craft = c; Prefs.set('stage.craft', c);
+      const r = clamp(S.rung, RANGE[c][0], RANGE[c][1]);
+      if (r !== S.rung) { S.rung = r; apply(); Prefs.set('stage.rung', r); }
+      st.bad = 0; st.good = 0; st.settle = 800;
+    },
     stats: () => ({ rung: S.rung, label: LADDER[S.rung].label, fps: 1000 / st.interval, cost: st.cost, worst: st.worst, interval: st.interval }),
   };
 })();

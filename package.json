@@ -26,6 +26,8 @@
     "arcade:quick": "node tests/arcade.spec.mjs --quick",
     "evolve": "node tests/evolve.spec.mjs",
     "vision": "node tests/vision.spec.mjs",
+    "visions": "node tests/visions.spec.mjs",
+    "framebuffer": "node tests/framebuffer.spec.mjs",
     "calibrate": "node tools/calibrate-voices.mjs"
   }
 }

@@ -49,12 +49,16 @@ const Profiler = (() => {
   };
 
   /* ── Time just the sound visuals ─────────────────────────────────────── */
+  let behind = 0;
   const origEmit = Hooks.emit.bind(Hooks);
   Hooks.emit = function (name, ...args) {
-    if (name !== 'drawPlaying') return origEmit(name, ...args);
+    if (name !== 'drawPlaying' && name !== 'drawBehind') return origEmit(name, ...args);
     const t0 = performance.now();
     origEmit(name, ...args);
-    st.visual = st.visual * 0.9 + (performance.now() - t0) * 0.1;
+    // A full-scene style draws under the wheel, the others over it: a frame's visuals are the two together.
+    if (name === 'drawBehind') { behind = performance.now() - t0; return; }
+    st.visual = st.visual * 0.9 + (behind + performance.now() - t0) * 0.1;
+    behind = 0;
   };
 
   /* ── Budget: keep drawing under a third of the frame ─────────────────── */

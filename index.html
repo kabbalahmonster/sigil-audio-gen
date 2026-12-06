@@ -180,12 +180,14 @@
     <script src="src/core/05l-arcade.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the arcade engine: its macros, and how it arranges a score -->
     <script src="src/core/05m-evolve.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the ledger of the rite: what each pass does to the sound; needs SigilDSP -->
     <script src="src/core/05n-vision.js" onerror="SIGIL_FAIL(this)"></script>      <!-- what the movers do to the picture: reads the table the core plays; needs 05d and SigilDSP -->
+    <script src="src/core/05o-visions.js" onerror="SIGIL_FAIL(this)"></script>     <!-- the full-scene visual styles' pixels and geometry; needs 05n -->
     
     <!-- Core: runtime layer -->
     <script src="src/core/06-engine.js"   onerror="SIGIL_FAIL(this)"></script>
     <script src="src/core/06b-compiler.js" onerror="SIGIL_FAIL(this)"></script>    <!-- NEW -->
     <script src="src/core/06c-stage.js"    onerror="SIGIL_FAIL(this)"></script>    <!-- NEW -->
 
+    <script src="src/core/06d-framebuffer.js" onerror="SIGIL_FAIL(this)"></script> <!-- retro rendering: a software framebuffer that draws like the old machines -->
     <script src="src/core/07-renderer.js" onerror="SIGIL_FAIL(this)"></script>
     <script src="src/core/08-app.js"      onerror="SIGIL_FAIL(this)"></script>
     <script src="src/export/codecs.js"    onerror="SIGIL_FAIL(this)"></script>     <!-- WAV, FLAC, MP3, AAC (M4A), Opus, ZIP: the bytes of a file -->
@@ -221,6 +223,7 @@
     <script src="src/modules/m22-rites.js" onerror="SIGIL_FAIL(this)"></script>    <!-- after m21: adds its tab to the chooser -->
     <script src="src/modules/m23-palette.js" onerror="SIGIL_FAIL(this)"></script>  <!-- who plays the sigil: worlds, instruments, a deal of them -->
     <script src="src/modules/m24-evolution.js" onerror="SIGIL_FAIL(this)"></script>  <!-- the ledger of the rite: navigated, seen in depth -->
+    <script src="src/modules/m25-visions.js" onerror="SIGIL_FAIL(this)"></script>  <!-- the full-scene visual styles: Arcade, Swarm, Aurora, Abyss, Storm, Sanctum; registers with m13 -->
     
     <!-- ═══════════════════════════════════════════════════════════════════════
          PREFLIGHT. Runs after everything above, even if some of it threw.

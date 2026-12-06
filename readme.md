@@ -263,6 +263,25 @@ core plays, with the core's own functions, and says what that looks like.
   circle of fifths adds a mirror to the field and a petal to Bloom. The picture grows ornate as the rite wanders, and comes
   home plain.
 
+**Rendering: Auto, Hi-fi or Retro.** (Tools → Visuals.) On a weak machine SIGIL does not draw the same picture worse: it draws another way, the way the machines of the eighties and nineties did (`06d-framebuffer.js`). The whole frame is an array of pixels at an exact whole-number division of the screen, shown without smoothing, so a pixel is a clean square. Lines are Bresenham's, with no antialiasing, and solid: a faint line is a dim line, never a dotted one. Areas are ordered dither between neighbouring levels of each channel, so a gradient has grain and not a checkerboard. Letters are 1-bit shapes. Scenes animate on twos and threes while the seal keeps the full rate, and the dearest are interlaced, as a television was. It presents the part of the Canvas interface the drawing code uses, so every style and module draws on it unchanged. Auto starts in hi-fi and steps down only when frames run long: glow first, then retro at 360, 270 and 180 lines, then 30 fps. Coming back from retro to hi-fi wants a long clear run, since it is a change of look. Retro is also simply a look, and can be chosen on any machine. Nothing here touches the music.
+
+**The stage: Full screen or Contained.** One choice, for every style (`F`, the button in the bar, or Tools → Visuals). Every style is drawn into one rectangle (`Visions.viewport`) as if it were the screen, so each has a single composition; contained, the renderer closes a soft-edged disk round the seal over it. The two travel into each other over about three quarters of a second while the rite plays. It is the viewer's setting, kept in their preferences, and it changes nothing you hear.
+
+**The seal is the show.** Every style now draws under the seal, and contrast is made before light: the picture is darkened behind the wheel, every line of the seal is cut out of it with a dark edge, and only then is the line drawn, white-hot at its core. Current runs through it, all of it a function of the beat: lights chasing the rim, beads running the whole path of the sigil, an arc from each note to its letter as it sounds, and arcs round the rim on the kick. Reduced motion keeps the contrast and leaves out the current.
+
+**The full scenes.** Beside Terrain, Orbit, Ring, Helix and Bloom stand six styles that are whole worlds (`05o-visions.js` for their pixels and geometry, M25 to put them on the screen). They draw under the wheel, so the seal stays legible on top of them. **A visual style is the listener's own**: these share names and inspiration with the app's sounds and nothing else. Selecting the arcade engine does not select the Arcade visuals, no mood or rite chooses one, and it is not part of a patch or a link.
+
+| Style | From | What it is | What the sigil decides | What the movers do |
+|---|---|---|---|---|
+| **Arcade** | the arcade engine | A machine that never was: chunky dithered pixels, scanlines, a sun behind the wheel, a floor running on the beat, spectrum bars, a marquee | Its phosphors, the slats of the sun, the hills, and creatures hatched from each letter | Each moving letter's creature patrols near it. The floor heaves under it. A strike slips the picture's lines, and its creature bursts on the snare |
+| **Swarm** | the Swarm mood | One strange attractor: up to 80,000 points on one chaotic path | Eight equations, checked to be chaotic and space-filling, and its symmetry | Each set of movers plays another equation, crossing over between passes. Letters push the cloud; flow winds it; strike shatters it |
+| **Aurora** | the Aurora mood | Folded curtains of light over a ridge, reflected in still water. The folds burn brighter | Its hues, each curtain's folds and swags, the ridge, the stars | Bulges and light under each letter; flow folds the curtains; body lifts them; strike tears them |
+| **Abyss** | the Abyss mood | A fall down a shaft panelled with the last seconds of the spectrum, the kick falling away from you | Its symmetry, its ribs, its hand, its colour with depth | Seams of light at each letter; flow screws the shaft and bends it; strike throws panels out of true |
+| **Storm** | the Storm mood | Cloud lit from inside, rain, and lightning on strokes of the score | The cloud, its drift, the wind, the strikes it keeps | A bolt lands on the lowest of the letters moving hardest at that stroke. Flow leans the rain; body heaves the cloud; strike is sheet lightning |
+| **Sanctum** | the Sanctum and Hymn moods | A stained-glass rose window of twenty-one lights, one for each letter of the wheel, shafts of light streaming out | Every pane's glass, and its jewels from the palette | The panes of the moving letters burn; the notes pass through the glass as they sound; the sun goes slowly round |
+
+Lightning never strobes: its strokes stand at least a second apart at any tempo, each with at most one return stroke. Under reduced motion each scene stands still through the section, with no flash at all.
+
 **Field** (Tools → Visuals) is how far the movers reach the ground, and changes nothing you hear. Held still, a letter sends nothing;
 at Motion zero the field is still. Reduced motion shows the field standing as it stood at the head of the section.
 
@@ -426,6 +445,7 @@ rite alone; with Shift held it draws a rite as well); the link then says which: 
 | **M8 Fusion** | Up to three desires on one wheel as counterpoint; partners weigh into harmony at passing-tone strength |
 | **M9 Live Lens** | Drag the wheel to transpose, double-tap to mirror — in real time, affecting melody, harmony, bass and arpeggios, and propagating to MIDI/audio export |
 | **M10 Hours & Moon** | Planetary hours (true sunrise equation if you share location), moon phase, optional attunement of mode/timbre/tempo/palette to the hour, and timed charging sessions |
+| **M25 Visions** | The full-scene visual styles (see *The full scenes* above), registered with M13's chooser: buffers, bloom, shafts, rain, bolts. Reads neither engine nor mood |
 | **M19 Motion** | The movers, shown and steered. A row per mover (its letter, what it moves and how, a live meter, a switch to hold it still); `◀ motion ▶` for another deal; **Motion** 0–200 %, and a way to **Evolution** (M24), which governs the live loop and the passes of a render alike. The rows, knobs and fate lines show the set of movers the pass you hear is playing. In Sound & Patch each moved knob wears its letter, a band for the span it travels and a bead that travels it; on the wheel a ray grows at each moving letter |
 | **M24 Evolution** | The flagship: the ledger of the rite, seen and navigated. A terrain (the ledger as a wavetable seen in depth: the pass you hear in front, the ones to come behind, each gene a point along its frame); the **navigator** (drag a light round the ring of algorithms, Drift · Tide · Bloom · Spiral · Leap, and up for a faster rate; arrows too, double-click for the sigil's own); the **chain** (every block, its hash and its key, the one you hear lit): click a block, hover one, scroll the terrain, use the arrows or the chain's slider to stand the terrain on any block and see the ones after it, the block you hear marked among them; **Follow** (or Escape, or a double-click on the terrain) goes back to the pass you hear; **Evolution**, **Rate**, **Key**, **Parts**, **Colour**, **Reach**, the movers' own switch, another chain, a reset |
 | **M23 Palette** | Who plays the sigil: the world it was dealt and a chooser for the instrument of each part (lead, second voice, choir, bell, bass, arpeggio, pad, drone, chords, percussion), each with a button that plays its phrase in the song's key; `◀ palette ▶` for another deal; "the cube's own voices only" to go back to how a sigil always sounded. All of it is patch state: it is saved with the sound, carried in a shared link and rendered exactly as it is heard |
@@ -527,7 +547,7 @@ index.html
 └── src/export/codecs.js             (the bytes of a file: WAV, FLAC, MP3, M4A, Opus, ZIP)
 └── src/ui/ui-kit.js                 (defines UI)
 └── src/dsp/sigil-dsp.js, sigil-voices.js   (the core, and the palette's eight engines)
-└── src/modules/m1 … m23             (self-registering IIFEs)
+└── src/modules/m1 … m25             (self-registering IIFEs)
 └── src/vendor/lame.min.js           (optional, for offline MP3)
 └── tools/voice-lab.mjs, calibrate-voices.mjs   (the palette, heard by a program: one note, a part of a song; and the gains that make every instrument as loud as the voice it replaces)
 ```
@@ -554,8 +574,10 @@ index.html
 | `05k-fills.js` | §5k | `Fills`: the figures of a fill, and which is chosen where (`choose`, `write`). Pure; called by the two kit writers (05c, 05f) and by `Flow.turn` |
 | `dsp/sigil-voices.js` | | The palette's eight engines, registered with the core (`SigilDSP.registerVoice`): pluck, modal, analog, organ, DX, breath, fold, cloud |
 | `05n-vision.js` | §5n | `Vision`: what the movers do to the picture: the sigil's own part of it (`deal`, `dust`), one moment's reading (`frame`), the surface bent round the wheel and back through time (`grid`), the interference field (`aether`), what a letter will do (`fate`). Reads the table the core plays, with the core's functions. Pure; no canvas |
+| `05o-visions.js` | §5o | `Visions`: the pixels and geometry of the full scenes (`swarm`, `abyss`, `aurora`, `storm`, `sanctum`, `arcade`), each with its own frozen deal; which strokes of the score bring lightning (`strikes`), and a bolt from its seed (`bolt`). Pure; no canvas |
 | `05i-flow.js` | §5i | `Flow`: where the body of a rite is (`loop`: its opening heard once, its ending once, what the passes go round). Pure. What each pass then plays is the DSP core's (`SigilDSP.passSpan`) |
 | `06-engine.js` | §6 | `Engine`: buses, FX, voices, lookahead scheduler, transport, ritual sounds |
+| `06d-framebuffer.js` | §6d | `Framebuffer`: retro rendering. A software framebuffer presenting the Canvas 2D interface: Bresenham lines, ordered dither, additive integers, 1-bit text. Pure but for two readers the browser answers |
 | `07-renderer.js` | §7 | `Renderer`: frame composition, the lit aether, the dust, wheel, rhythm polygons, pen, particles, burn |
 | `08-app.js` | §8 | `cast`, `performReduction`, HUD, controls, `exportSeal`, `toggleRecord`, `share`, `forget`, boot |
 
@@ -618,6 +640,8 @@ and three small functions of one bar: kit, bass, chords); a new element one entr
 `Style.ELEMENTS`. Both tables are append-only: their order is the order of the lots.
 
 `drawPlaying` receives `{ r, g, F, T, beat, song, sig, ph, pi, sec, si, kp, sp, lines, app, field }`. `field` is this frame's `Vision.frame` reading, or null: use it (and `Vision.grid` / `Vision.fate`), rather than a second reading of the movers.
+
+`drawBehind` receives the same (with `cur`, without `lines`), under the wheel: the layer every visual style draws on. `afterglow` receives `{ g, w, h, dt }` when no rite is playing. To add a whole world, call `SoundVisuals.register({ id, label, aether, overlay, draw(ctx), afterglow(ctx) })`: it joins the chooser and the N key, and `draw` is told the sound (`A`, `hist`), the movers (`fr`, `rim`, `lat`) and its rectangle: draw as if `w` × `h` were the screen, and use `stage`, `outer` and `span` to fit both stages.
 Push your stroke point arrays into `lines` so that **Forget** burns them too.
 
 ---
@@ -766,8 +790,12 @@ This is the most important rule in the project.
     `SigilDSP.autoPass` / `autoCurve` / `autoApply` (rule 6). Not covered, because they are not functions of the score: the analyser's scans
     (a measurement of the sound, taken on the frame clock) and the embers of the pen and of Forget. Those are ornament over the field, and neither feeds it.
 
+15. And the full scenes. Each deal draws from `stream(hash, 'visions:<name>')` in a frozen order; after that a frame is a function of (the deal, the Vision frame, the score, the audio it is handed), and no `Math.random`, clock or state from the last frame. Hand a scene the same audio and it is the same pixels, in any order. **The audio is the one thing measured and not written**, as in rule 14. A scene may work out its pixels on fewer frames under load, and it then shows the beat of those frames. Lightning falls on strokes of the score, kept by stateless noise (`Visions.strikes`), and lands where the movers stood at that stroke.
+
+`node tools/visual-check.mjs --out <dir>` runs the real app in headless Chromium, in software rendering, which is what a weak machine feels like: every style in every stage, with a screenshot and a frame rate for each (`--rung N`, `--craft retro`, `--settle S`, `--probe`, `--floor`).
+
 `npm run golden` pins all of the above. `npm run drums`, `npm run motion`,
-`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver`, `npm run voices`, `npm run arcade`, `npm run evolve` and `npm run vision` check the invariants, and that with the kit's FX bypassed, Motion and
+`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver`, `npm run voices`, `npm run arcade`, `npm run evolve`, `npm run vision`, `npm run visions` and `npm run framebuffer` check the invariants, and that with the kit's FX bypassed, Motion and
 Evolution at zero and no master plan the engine is, to the sample, the engine before
 any of this existed. `npm run master` also holds the meter to BS.1770 reference tones,
 the limiter to its ceiling, and a finished render to the loudness it was asked for. `npm run deliver` checks the

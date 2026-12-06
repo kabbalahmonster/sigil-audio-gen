@@ -7,7 +7,8 @@
    the audio. If the audio pauses, the pen stops; on seek, the drawing jumps.
 
    LAYERS (back to front)
-     ground & vignette → drifting motes → wheel (circles, ticks, letters,
+     ground & vignette → the aether (05n: the movers' interference field,
+     under every visual style) → drifting motes → wheel (circles, ticks, letters,
      tonic triangle) → rhythm polygons → ghosts of past transformations →
      faint template → fading previous phrase → live stroke + pen →
      note flares → start circle / end bar → centre bindu & snare ripple
@@ -21,6 +22,8 @@
      renderer.spawn   wrapped by M5 Access (spark suppression)
      renderer.pal     overwritten by applyPalette()
      renderer.info    { si, letter, beat } — read by the HUD and by M4/M9
+     renderer.field   this frame's Vision reading (05n), or null; also in 'drawPlaying'
+     renderer.fieldAmount  how far the movers reach the picture (Tools → Visuals)
      'drawPlaying'    the overlay hook; push into `lines` so Forget burns you
    ══════════════════════════════════════════════════════════════════════════ */
 
@@ -57,6 +60,10 @@ class Renderer {
         this.renderScale = 1;        // set by Stage's governor (1 … 0.5)
         this.glyphs = new Map();     // letter sprites (glyph())
         this._pen = null;            // pen-glow sprite (penSprite())
+        this.fieldAmount = clamp(+Prefs.get('visual.field', 1), 0, 1.5);
+        this.field = null;           // Vision's reading of this frame (05n); null when no rite is playing
+        this._fr = {};               // its reused storage
+        this.aeth = { key: '', W: 0, H: 0, tock: 0, life: 0 };
         this.resize(true);
     addEventListener('resize', () => this.resize(false));
   }
@@ -260,18 +267,9 @@ class Renderer {
 
     g.globalCompositeOperation = 'lighter';   // everything from here glows
 
-    const ml = this.pal.line, step = this.quality >= 2 ? 2 : 1;
-    g.fillStyle = `rgb(${ml[0]},${ml[1]},${ml[2]})`;
-    for (let i = 0; i < this.motes.length; i++) {
-      const m = this.motes[i];
-      m.x = mod(m.x + m.vx * dt, 1);
-      m.y = mod(m.y + m.vy * dt, 1);
-      m.ph += dt * 0.7;
-      if (i % step) continue;
-      g.globalAlpha = Math.max(0, 0.05 + 0.05 * Math.sin(m.ph));
-      g.fillRect(m.x * w - m.s, m.y * h - m.s, m.s * 2, m.s * 2);
-    }
-    g.globalAlpha = 1;
+    this.field = app.mode === 'playing' ? this.sense(app) : null;
+    this.drawAether(this.field, w, h, F, dt);
+    this.drawMotes(this.field, w, h, F, dt);
 
     if (app.mode === 'idle') {
       F.base = 0;
@@ -296,6 +294,120 @@ class Renderer {
       g.fillStyle = rgba(p.col, (p.life / p.max) * 0.85);
       g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
+  }
+
+  /* ── §7.3b What the movers do to the ground ────────────────────────── */
+
+  /** This frame's reading of the movers (05n), at the AUDIBLE beat and pass, under the transform the wheel is drawn with. */
+  sense(app) {
+    const e = app.engine, song = app.song;
+    if (!e || !song || e.song !== song || typeof Vision === 'undefined') return null;
+    const src = Vision.source(e, song, app.sigil);
+    if (!src) return null;
+    const beat = e.beatNow();
+    const T = Hooks.filter('viewT', displayTransform(song, beat), { beat, song, ghost: false });
+    const still = typeof Access !== 'undefined' && Access.reduced && Access.reduced();
+    return Vision.frame(src, beat, e.passNow(), T, app.sigil.baseAngle, { amount: this.fieldAmount, still }, this._fr);
+  }
+
+  /**
+   * The aether: Vision's field, lit in the palette (crests the accent, troughs the line) and laid under everything.
+   * It is a pure function of the frame, so it may be sampled more coarsely or skipped under load and nothing drifts.
+   * Worked out small and drawn large: the fill costs what the ground's own blit costs. Kept quieter inside the wheel,
+   * where the sigil has to be read.
+   */
+  drawAether(fr, w, h, F, dt) {
+    const g = this.g, A = this.aeth;
+    if (!fr || !(fr.amount > 0)) {
+      // Forget, or a stop: what was there fades, over a second and a bit, with the embers.
+      if (A.cv && A.life > 0 && this.fieldAmount > 0) {
+        A.life = Math.max(0, A.life - dt / 1.3);
+        g.globalAlpha = A.life;
+        g.drawImage(A.cv, 0, 0, w, h);
+        g.globalAlpha = 1;
+      }
+      return;
+    }
+    const q = this.quality | 0, W = q === 0 ? 192 : q === 1 ? 128 : 80, H = Math.max(8, Math.round((W * h) / Math.max(1, w)));
+    if (!A.cv || A.W !== W || A.H !== H) {
+      A.cv = A.cv || document.createElement('canvas');
+      A.cv.width = W; A.cv.height = H; A.W = W; A.H = H;
+      A.ctx = A.cv.getContext('2d'); A.img = A.ctx.createImageData(W, H);
+      A.buf = new Float32Array(W * H); A.mask = new Float32Array(W * H); A.key = '';
+    }
+    const R = Math.max(1, F.R), view = { W, H, x0: -F.cx / R, y0: -F.cy / R, sx: w / (W - 1) / R, sy: h / (H - 1) / R };
+    const pal = `${this.pal.name}`, key = `${W}|${H}|${Math.round(F.cx)}|${Math.round(F.cy)}|${Math.round(R)}`;
+    if (A.key !== key) {
+      A.key = key;
+      for (let j = 0, o = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const rr = Math.hypot(view.x0 + i * view.sx, view.y0 + j * view.sy);
+        A.mask[o++] = 0.22 + 0.78 * ease((rr - 0.6) / 0.7);
+      }
+    }
+    // Every other frame at full quality (its waves are slow, and it is the dearest thing here), more seldom under load. Whichever frames it lands on, it is the picture at THAT beat.
+    if (A.tock++ % (q + 2) === 0 || A.pal !== pal) {
+      A.pal = pal;
+      Vision.aether(fr, view, A.buf);
+      // Drawn as its contours, so that what is seen is the interference and not a glow: the lines crowd where the
+      // field is steep and part where it is flat, and it never clips to a plateau however many letters are moving.
+      const d = A.img.data, buf = A.buf, mask = A.mask, c1 = this.pal.accent, c2 = this.pal.line, GAIN = 0.4, cos = Math.cos;
+      for (let i = 0, o = 0; i < buf.length; i++, o += 4) {
+        const v = buf[i], c = v > 0 ? c1 : c2, m = v > 0 ? v : -v * 0.6;
+        const band = 0.5 + 0.5 * cos(v * 5.5), lines = band * band;
+        d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2];
+        d[o + 3] = 255 * (m / (1 + m * 0.9)) * (0.12 + 0.88 * lines) * mask[i] * GAIN;
+      }
+      A.ctx.putImageData(A.img, 0, 0);
+    }
+    A.life = 1;
+    g.imageSmoothingEnabled = true;
+    g.drawImage(A.cv, 0, 0, w, h);
+  }
+
+  /**
+   * The dust. While a rite plays it is the sigil's own (Vision.dust) and its place is a function of the beat: it stops
+   * when the sound stops, and it is lit where the aether crests, and carried round by the movers that twist the surface.
+   * With nothing playing it drifts as it always has.
+   */
+  drawMotes(fr, w, h, F, dt) {
+    const g = this.g, ml = this.pal.line, step = this.quality >= 2 ? 2 : 1, M = this.motes, A = this.aeth;
+    g.fillStyle = `rgb(${ml[0]},${ml[1]},${ml[2]})`;
+    let dust = null;
+    if (fr && typeof Vision !== 'undefined') {
+      if (this._dustKey !== fr.src.auto.key.split('|')[0]) { this._dustKey = fr.src.auto.key.split('|')[0]; this._dust = Vision.dust(fr.src.sigil, M.length || 70); }
+      dust = this._dust;
+    }
+    const lit = dust && A.buf && fr.amount > 0, turn = dust ? fr.twist * 0.09 : 0, ct = Math.cos(turn), st = Math.sin(turn), push = dust ? 1 + fr.swell * 0.05 : 1;
+    for (let i = 0; i < M.length; i++) {
+      const m = M[i];
+      let al;
+      if (dust && dust[i]) {
+        const d = dust[i];
+        m.x = mod(d.x + d.vx * fr.abs, 1);
+        m.y = mod(d.y + d.vy * fr.abs, 1);
+        m.ph = d.ph + fr.abs * 0.35;
+        al = 0.05 + 0.05 * Math.sin(m.ph);
+      } else {
+        m.x = mod(m.x + m.vx * dt, 1);
+        m.y = mod(m.y + m.vy * dt, 1);
+        m.ph += dt * 0.7;
+        al = 0.05 + 0.05 * Math.sin(m.ph);
+      }
+      if (i % step) continue;
+      let X = m.x * w, Y = m.y * h;
+      if (lit) {
+        const dx = X - F.cx, dy = Y - F.cy;
+        X = F.cx + (dx * ct - dy * st) * push;
+        Y = F.cy + (dx * st + dy * ct) * push;
+        const ai = clamp(Math.round((clamp(X, 0, w) / w) * (A.W - 1)), 0, A.W - 1), aj = clamp(Math.round((clamp(Y, 0, h) / h) * (A.H - 1)), 0, A.H - 1);
+        const c = A.buf[aj * A.W + ai];
+        if (c > 0) al += Math.min(0.75, c * 0.7);
+      }
+      g.globalAlpha = Math.max(0, al);
+      const sz = m.s * (lit ? 1 + Math.min(1, al * 2) : 1);
+      g.fillRect(X - sz, Y - sz, sz * 2, sz * 2);
+    }
+    g.globalAlpha = 1;
   }
 
     /**
@@ -445,7 +557,7 @@ class Renderer {
 
     /* Extension point: modules draw on top (fusion voices, session ring…).
        They may push into `lines` so that Forget burns their strokes too. */
-    Hooks.emit('drawPlaying', { r: this, g: this.g, F, T, beat, song, sig, ph, pi, sec, si, kp, sp, lines, app });
+    Hooks.emit('drawPlaying', { r: this, g: this.g, F, T, beat, song, sig, ph, pi, sec, si, kp, sp, lines, app, field: this.field });
 
     // Charge mode: a breath ring on an 8-beat cycle.
     if (app.charging) {

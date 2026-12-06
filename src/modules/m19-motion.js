@@ -21,7 +21,8 @@
                and it is the arcade's macro knobs that are dressed
        panel   one row per mover: the letter, what it moves and how, a meter,
                and a switch to hold it still
-       wheel   a ray at each moving letter, as long as its mover is far along
+       wheel   each moving letter kindled, with its fate: the line of what its mover is
+               about to do, read ahead from the table (Vision.fate, 05n)
 
    EVOLUTIONS. Each pass after the first plays another set of movers (05d
    evolutions(), chosen by the core's own SigilDSP.autoSetOf): the same letters,
@@ -181,21 +182,119 @@ const MotionPanel = (() => {
     }
   });
 
-  /* ── The wheel: a ray at each letter that is moving something ────────── */
+  /* ── The wheel: each moving letter, and its fate ──────────────────────── */
 
-  Hooks.on('drawPlaying', ({ r, F, T, lines }) => {
+  // How far ahead a fate line reads, in beats, and how finely. A breath is eight beats, a phrase sixteen.
+  const FATE_SPAN = 12, FATE_N = 37, fateX = new Float32Array(FATE_N), fatePts = new Float32Array(FATE_N * 2);
+
+  /**
+   * A letter's fate line. The table is written before the rite is sung, so the wheel can show what has not happened yet: each
+   * moving letter grows a line, and the line is that mover's own curve over the next twelve beats (Vision.fate: the core's
+   * functions, on the core's table). Its bends travel in toward the letter and arrive when the sound does. If the rite
+   * comes round within the span the line goes on into the next pass, and a small ring marks where.
+   *   flow    one long smooth line               air     a stream of beads, larger where it stands far from rest
+   *   body    a ribbon, swelling and thinning    strike  hard steps, a barb at each jump
+   */
+  function drawFate(r, g, F, s, turn, lines, fr, label) {
+    const A = r.pal.accent, c = rgba;
+    const e = s.e, tip = 0.5, th0 = s.theta, spiral = s.hand * 0.2, cx = F.cx, cy = F.cy, R = F.R;
+    for (let i = 0; i < FATE_N; i++) {
+      const q = i / (FATE_N - 1);
+      const rad = R * (1.225 + tip * Math.pow(q, 0.9));
+      // the root stays on the letter; further out the reading has more room to swing
+      const th = th0 + spiral * q + fateX[i] * (0.05 + 0.1 * q) * Math.min(1, q * 7);
+      fatePts[2 * i] = cx + Math.sin(th) * rad;
+      fatePts[2 * i + 1] = cy - Math.cos(th) * rad;
+    }
+    const alpha = 0.42 + 0.58 * e, seg = (a, b, al, w) => {
+      const pts = [];
+      for (let i = a; i <= b; i++) pts.push(fatePts[2 * i], fatePts[2 * i + 1]);
+      r.strokeGlow(pts, A, al, w);
+    };
+    const third = (FATE_N - 1) >> 1;
+    if (s.f === 0) {                 // flow
+      seg(0, third, alpha, 1.5); seg(third, FATE_N - 1, alpha * 0.45, 1.05);
+    } else if (s.f === 1) {          // air
+      g.fillStyle = c(A, alpha);
+      for (let i = 1; i < FATE_N; i += 1) {
+        const q = i / (FATE_N - 1), sz = (0.7 + 2.3 * Math.min(1, Math.abs(fateX[i]))) * (1 - 0.45 * q);
+        g.globalAlpha = 1 - 0.75 * q;
+        g.beginPath(); g.arc(fatePts[2 * i], fatePts[2 * i + 1], sz, 0, TAU); g.fill();
+      }
+      g.globalAlpha = 1;
+    } else if (s.f === 2) {          // body
+      g.beginPath();
+      for (let i = 0; i < FATE_N; i++) {
+        const j = Math.min(FATE_N - 2, i), dx = fatePts[2 * j + 2] - fatePts[2 * j], dy = fatePts[2 * j + 3] - fatePts[2 * j + 1], l = Math.hypot(dx, dy) || 1;
+        const q = i / (FATE_N - 1), wd = R * (0.006 + 0.03 * Math.min(1.2, Math.abs(fateX[i]))) * (1 - 0.65 * q);
+        const x = fatePts[2 * i] - (dy / l) * wd, y = fatePts[2 * i + 1] + (dx / l) * wd;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      for (let i = FATE_N - 1; i >= 0; i--) {
+        const j = Math.min(FATE_N - 2, i), dx = fatePts[2 * j + 2] - fatePts[2 * j], dy = fatePts[2 * j + 3] - fatePts[2 * j + 1], l = Math.hypot(dx, dy) || 1;
+        const q = i / (FATE_N - 1), wd = R * (0.006 + 0.03 * Math.min(1.2, Math.abs(fateX[i]))) * (1 - 0.65 * q);
+        g.lineTo(fatePts[2 * i] + (dy / l) * wd, fatePts[2 * i + 1] - (dx / l) * wd);
+      }
+      g.closePath();
+      g.fillStyle = c(A, 0.22 + 0.42 * e);
+      g.fill();
+    } else {                         // strike: the reading held for a beat at a time, each jump a barb
+      const pts = [], per = 3;
+      for (let i = 0; i < FATE_N; i += per) {
+        const k = Math.min(FATE_N - 1, i + per), x0 = fatePts[2 * i], y0 = fatePts[2 * i + 1], x1 = fatePts[2 * k], y1 = fatePts[2 * k + 1];
+        pts.push(x0, y0, x1, y1);
+        const jump = Math.abs(fateX[k] - fateX[i]);
+        if (jump > 0.1 && k < FATE_N - 1) {
+          const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, b = R * Math.min(0.075, 0.015 + jump * 0.1);
+          pts.push(x1 - (dy / l) * b, y1 + (dx / l) * b, x1, y1);
+        }
+      }
+      r.strokeGlow(pts, A, alpha, 1.25);
+    }
+    if (turn > 0) {                  // the next pass begins here: the letter may hold something else from this point on
+      const x = fatePts[2 * turn], y = fatePts[2 * turn + 1];
+      r.circle(x, y, 2.4 + R * 0.012, r.pal.line, 0.9, false, 1.1);
+    }
+    // the root: a bead at the present; it swings as the mover does
+    r.circle(fatePts[0], fatePts[1], 1.7 + 1.8 * e, A, 0.65 + 0.35 * e, true);
+    // what it has hold of, at the far end, for those who wonder what they are looking at
+    if (label && r.quality < 2) {
+      const n = 2 * (FATE_N - 1), fx0 = fatePts[n], side = Math.sin(th0 + spiral) >= 0;
+      g.font = `italic ${Math.max(10, R * 0.05)}px ${SERIF}`;
+      g.textAlign = side ? 'left' : 'right'; g.textBaseline = 'middle';
+      g.fillStyle = c(r.pal.line, 0.32 + 0.45 * e);
+      g.fillText(label, fx0 + (side ? 6 : -6), fatePts[n + 1]);
+      g.textBaseline = 'alphabetic';
+    }
+    const line = [];
+    for (let i = 0; i < FATE_N; i += 2) line.push(fatePts[2 * i], fatePts[2 * i + 1]);
+    lines.push(line);                 // so that Forget burns them too
+  }
+
+  /** The letter itself, kindled: a halo as wide as the mover is busy, and the letter lit. */
+  function kindle(r, g, F, T, s) {
+    const A = r.pal.accent, [x, y] = polar(s.slot, 1.15, T, F), e = s.e;
+    r.circle(x, y, F.R * (0.05 + 0.055 * e), A, 0.18 + 0.5 * e, false, 1 + e);
+    const px = Math.max(10, F.R * 0.062) * (1 + 0.22 * e), sp = r.glyph(s.letter, A, true, px), w = sp.w * (px / sp.px);
+    g.globalAlpha = clamp(0.25 + 0.75 * e, 0, 1);
+    g.drawImage(sp.cv, x - w / 2, y - w / 2, w, w);
+    g.globalAlpha = 1;
+  }
+
+  Hooks.on('drawPlaying', ({ r, g, F, T, lines, field }) => {
     const eng = live();
-    if (!S.rays || !eng || !st.now || app.charging) return;      // Charge is the sigil alone
-    const meta = st.meta;
-    for (let j = 0; j < meta.length; j++) {
-      const m = st.now[j];
-      if (!m || st.rest[j] || m.u === undefined) continue;
-      const u = m.u;
-      const [x0, y0] = polar(meta[j].slot, 1.225, T, F), [x1, y1] = polar(meta[j].slot, 1.235 + 0.085 * u, T, F);
-      const pts = [x0, y0, x1, y1];
-      r.strokeGlow(pts, r.pal.accent, 0.28 + 0.42 * u, 1.1);
-      r.circle(x1, y1, 1.5, r.pal.accent, 0.55 + 0.4 * u, true);
-      lines.push(pts);                                           // so that Forget burns them too
+    if (!S.rays || !eng || !field || app.charging) return;      // Charge is the sigil alone
+    for (let j = 0; j < field.n; j++) {
+      const s = field.sources[j];
+      if (s.quiet || st.rest[j]) {
+        // A letter at rest, or asleep until a later pass: a small ring round it, so that it can be seen to be waiting.
+        const [x, y] = polar(s.slot, 1.15, T, F);
+        r.circle(x, y, F.R * 0.05, r.pal.line, 0.16, false, 1);
+        continue;
+      }
+      kindle(r, g, F, T, s);
+      const turn = Vision.fate(field, j, FATE_SPAN, fateX);
+      drawFate(r, g, F, s, turn, lines, field, s.label);
     }
   });
 
@@ -328,12 +427,12 @@ const MotionPanel = (() => {
     nextBtn = UI.button('motion ▶', () => step(1), { title: 'Another deal of movers for this sigil', 'aria-label': 'Next motion' });
     listEl = h('div', { class: 'mo-list' });
     freeBtn = UI.button('Let all move', () => { if (hasSound) Sound.unset('mMute'); }, { disabled: true, title: 'Release every mover that is held still' });
-    raysBox = UI.check({ label: 'Show the movers on the wheel', checked: S.rays,
-      title: 'A ray at each letter that is moving something, as long as its mover is far along',
+    raysBox = UI.check({ label: 'Show the letters’ fates on the wheel', checked: S.rays,
+      title: 'Each moving letter is lit and grows a line: what its mover will do over the next twelve beats. Its bends arrive at the letter when they reach your ears',
       onChange: (v) => { S.rays = v; save(); } });
 
     el.append(
-      UI.note('The sigil’s letters move the knobs, in time with the pen. Liquids move the wave, fricatives the air, nasals the body, plosives the kit. Each time the rite comes round the letters take hold of other things, or the same over other ranges. A render, whole or in stems, moves exactly as the stage does.'),
+      UI.note('The sigil’s letters move the knobs, in time with the pen. Liquids move the wave, fricatives the air, nasals the body, plosives the kit. Each time the rite comes round the letters take hold of other things, or the same over other ranges. A render, whole or in stems, moves exactly as the stage does. On the wheel, each moving letter is lit and shows its fate: the line is what it will do over the next twelve beats, read from the very table the sound plays.'),
       passLbl, motionRow,
       h('div', { class: 'sgrow' }, UI.button('Evolution ▸', () => UI.open('evolution'), { title: 'How each pass of the rite differs from the one before: the ledger, its algorithms and amounts' })),
       h('div', { class: 'sgrow mo-var' }, prevBtn, varLbl, nextBtn),

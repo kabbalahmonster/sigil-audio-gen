@@ -788,6 +788,7 @@ const SigilPlan = (() => {
   function motionSync(eng, p) {
     const fresh = (p.auto ? p.auto.key : '') !== (eng.auto ? eng.auto.key : '');
     eng.auto = p.auto;
+    eng.loop = p.loop || null;                         // the way round the passes: Vision walks it, as the core does
     eng.sections = p.sections.slice();                // the transfer below detaches p.sections
     if (eng.params.motion !== p.motion || eng.params.evolve !== p.evolve) eng.setParams({ motion: p.motion, evolve: p.evolve });
     if (fresh) Hooks.emit('motion', eng);

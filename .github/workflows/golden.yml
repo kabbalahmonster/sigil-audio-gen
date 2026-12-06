@@ -12,3 +12,5 @@ jobs:
         run: find src -name '*.js' -exec node --check {} \;
       - name: Golden snapshots
         run: node tests/golden.mjs
+      - name: Every sound engine against the contract
+        run: node --expose-gc tests/engines.spec.mjs

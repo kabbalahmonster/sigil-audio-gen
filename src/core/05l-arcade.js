@@ -249,3 +249,24 @@ const Arcade = (() => {
 })();
 
 if (typeof window !== 'undefined') window.Arcade = Arcade;
+
+/* The arcade, as an engine among engines: every other part of SIGIL knows it only by this (docs/BUILDING-ENGINES.md). */
+SoundEngines.register({
+  id: 'arcade', index: 1, name: 'Arcade', blurb: 'A four-channel machine plays every part: FM lead, pulse bass, noise kit, arpeggio.',
+  ready: () => typeof SigilArcade !== 'undefined',
+  macros: { defaults: Arcade.DEFAULTS, derive: Arcade.derive, params: Arcade.params, fields: {} },
+  motion: { params: Motion.ARCADE_PARAMS, tone: ['aBright', 'aFm'], maxActive: 4 },
+  /* The arcade is dry and clean: none of the cube's chorus, crusher, fold or drive. Its lead brightness is the BRIGHT column (so the movers
+     animate it), leaning as the rite's sound arc leans the cube's; its space is the echo. */
+  section(out, o, { P, spec, macros: A, PA, num }) {
+    out[o + PA.BRIGHT] = clamp(A.bright + (num(P.bright, 0.6) - num(spec.P.bright, 0.6)) * 0.6, 0, 1);
+    out[o + PA.CHORUS] = 0; out[o + PA.GRIT] = 0; out[o + PA.BITS] = 16; out[o + PA.HOLD] = 1;
+    out[o + PA.FOLD] = 0; out[o + PA.DRIVE] = 0;
+    out[o + PA.ECHO] = Arcade.space(spec.P).echo;
+    // the sound macros its channels read at each note's start: here, and not in the rows, so that the movers move them
+    out[o + PA.AFM] = A.fm; out[o + PA.APW] = A.pw; out[o + PA.ADRIVE] = A.drive; out[o + PA.ADECAY] = A.decay;
+  },
+  compile: (x) => SigilPlan.compileArcade(x.score, x.sigil, x.spec, x.Ps, x.lens, x.DS, x.macros),
+  space: (spec) => Arcade.space(spec.P),
+  liveNote: (midi, deg, vel, timbre, A, T) => T.row({ kind: 'ARC_FM', bus: 'fx', f: T.mtof(midi), dur: 0, vel, aux: 8 + 22 * A.complex, p: [1, 1, 0.28, 0.45, 0.82, 1] }),   // (the FM depth and the brightness are the section row's)
+});

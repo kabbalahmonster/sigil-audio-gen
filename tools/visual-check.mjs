@@ -87,6 +87,7 @@ await page.evaluate(([craft, rung]) => {
   if (rung !== null) { Stage.setAdaptive(false); Stage.setCraft('auto'); Stage.setRung(rung); }
 }, [arg('craft', null), arg('rung', null) === null ? null : +arg('rung')]);
 await page.waitForTimeout(400);
+console.log('a fresh profile opens in:', await page.evaluate(() => renderer.stage));
 const styles = (arg('styles', '') || (await page.evaluate(() => SoundVisuals.modes().join(',')))).split(',');
 const fps = () => page.evaluate((s) => new Promise((done) => { let n = 0, t0 = performance.now(); const tick = (t) => { n++; t - t0 < s * 1000 ? requestAnimationFrame(tick) : done(+(n / ((t - t0) / 1000)).toFixed(1)); }; requestAnimationFrame(tick); }), seconds);
 
@@ -136,6 +137,70 @@ if (process.argv.includes('--probe')) {
     rows.push(name);
     console.log(name.padEnd(16), String(f).padStart(5), 'fps', ' js', String(stats.cost).padStart(5), 'ms', ` canvas ${stats.w}x${stats.h} dpr ${stats.dpr} rung ${stats.rung} (${stats.label})`);
   }
+  await browser.close(); server.close(); process.exit(0);
+}
+
+// --audio: the real worklet, in the real browser. What each engine costs the audio thread from the first bar, and whether it ever ran short.
+if (process.argv.includes('--audio')) {
+  const secs = +arg('audio-seconds', 12);
+  const ids = await page.evaluate(() => [{ index: 0, id: 'cube' }, ...SoundEngines.list().map((d) => ({ index: d.index, id: d.id }))]);
+  await page.evaluate(() => { SoundVisuals.setMode('none'); Stage.setAdaptive(false); Stage.setCraft('retro'); Stage.setRung(4); });
+  console.log('first, as it was cast (cube): load each second', await page.evaluate(async () => { const out = []; for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 1000)); out.push(Math.round(app.engine.stats.load * 100)); } return out.join(' '); }));
+  for (const E of ids) {
+    await page.evaluate((x) => { Sound.setEngine(x.index ? x.id : 0); app.engine.seek(app.song.total * 0.3); }, E);
+    await page.waitForTimeout(1500);
+    const r = await page.evaluate(async (S) => {
+      const st = app.engine.stats, o0 = st.overruns, loads = []; let peak = 0, vmax = 0, press = 0; const beat0 = app.engine.beatNow(), pass0 = app.engine.passNow(), t0 = app.engine.clock.now();
+      for (let i = 0; i < S * 5; i++) { await new Promise((r) => setTimeout(r, 200)); loads.push(st.load); if (st.load > peak) peak = st.load; if (st.voices > vmax) vmax = st.voices; if (st.pressure > press) press = st.pressure; }
+      return { mean: loads.reduce((a, b) => a + b, 0) / loads.length, peak, vmax, press, overruns: st.overruns - o0, errors: st.errors, steals: st.steals, ctx: app.engine.ctx.state, baseLatency: app.engine.ctx.baseLatency, outputLatency: app.engine.ctx.outputLatency, engine: Sound.engine };
+    }, secs);
+    // and the things only the page can prove: its button is in the Sound panel, it is really what is playing, and a render worker can play it too
+    const proof = await page.evaluate(async (x) => {
+      const btn = document.querySelector(`[data-engine="${x.index}"]`), box = x.index ? [...document.querySelectorAll('.snd-arcade')].filter((b) => !b.hidden).length : -1;
+      const job = SigilPlan.renderJob(app.song, app.sigil, { sr: 22050, spb: app.song.spb, passes: 1, spec: SigilPlan.soundSpec(app.sigil, app.song), flow: false });
+      const w = new Worker('src/dsp/sigil-render.worker.js');
+      const peak = await new Promise((ok) => { w.onmessage = (e) => { if (e.data.type === 'done') { let p = 0; for (const v of e.data.L) if (Math.abs(v) > p) p = Math.abs(v); ok(p); } else if (e.data.type === 'error') ok(-1); }; w.onerror = () => ok(-2); w.postMessage({ type: 'render', job, from: 6, to: 8, keep: 7 }); });
+      w.terminate();
+      return { button: !!btn, label: btn && btn.textContent, box, kindsPlaying: new Set(Array.from({ length: Math.min(200, job.count) }, (_, i) => job.events[i * SigilDSP.STRIDE + SigilDSP.EV.KIND] & 255)).size, firstKind: job.events[SigilDSP.EV.KIND] & 255, renderPeak: +peak.toFixed(3) };
+    }, E);
+    // a new sigil opens in the engine last chosen, whichever it is: this device's choice, kept in Prefs
+    const remembered = await page.evaluate((x) => {
+      const keep = app.sigil;
+      app.sigil = buildSigil('QZX' + x.id.toUpperCase());
+      Sound.attach(app.engine);
+      const got = Sound.engine;
+      app.sigil = keep;
+      Sound.attach(app.engine);
+      return got === x.index;
+    }, E);
+    if (!remembered) errors.push(`a new sigil did not open in ${E.id}`);
+    console.log(`   ${E.id}: a new sigil opens in it ${remembered ? 'yes' : 'NO'}`);
+    console.log(`   ${E.id}: panel button ${proof.button ? `"${proof.label}"` : 'MISSING'} · its controls shown ${proof.box === 1 || proof.box === -1 ? 'yes' : proof.box} · rows of kind ${proof.firstKind} · a render worker's peak ${proof.renderPeak}`);
+    console.log(`${E.id.padEnd(14)} load mean ${String(Math.round(r.mean * 100)).padStart(3)}%  peak ${String(Math.round(r.peak * 100)).padStart(3)}%  voices up to ${String(r.vmax).padStart(3)}  overruns ${r.overruns}  pressure ${r.press}  errors ${r.errors}  (engine ${r.engine}, ctx ${r.ctx}, base latency ${(r.baseLatency * 1000).toFixed(1)} ms)`);
+  }
+  console.log(errors.length ? '\nERRORS\n' + errors.slice(0, 20).join('\n') : '\nno page errors');
+  await browser.close(); server.close(); process.exit(errors.length ? 1 : 0);
+}
+
+// --audio-probe: where the audio thread's time goes in this browser, by taking things away one at a time.
+if (process.argv.includes('--audio-probe')) {
+  const secs = +arg('audio-seconds', 6);
+  const sample = () => page.evaluate(async (S) => { const st = app.engine.stats, out = []; let v = 0; for (let i = 0; i < S * 5; i++) { await new Promise((r) => setTimeout(r, 200)); out.push(st.load); v = Math.max(v, st.voices); } return { mean: Math.round((out.reduce((a, b) => a + b, 0) / out.length) * 100), peak: Math.round(Math.max(...out) * 100), v, press: st.pressure }; }, secs);
+  // the same core on the page's own thread, for comparison: how fast is this V8, with nothing else in the way?
+  const hot = await page.evaluate(() => { const S = app.song, sig = app.sigil, p = SigilPlan.compile(S, sig, { lens: false, flow: true }), a = p.auto, c = new SigilDSP.Core(44100, { warm: false }), L = new Float32Array(128), R = new Float32Array(128); c.command({ type: 'plan', events: p.events, count: p.count, sections: p.sections, nSec: p.nSec, total: p.total, bpm: 60 / S.spb, passes: 0, loop: p.loop, inst: p.inst, auto: { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves, sets: a.sets, evo: a.evo } }); c.command({ type: 'play', beat: S.total * 0.3, pass: 0 }); let b = 0; for (let i = 0; i < 4000; i++) { c.blockTime = b; b += 128 / 44100; c.process(L, R, 128); } const t = performance.now(); for (let i = 0; i < 4000; i++) { c.blockTime = b; b += 128 / 44100; c.process(L, R, 128); } return ((performance.now() - t) / 4000 / (128 / 44100 * 1000)); });
+  console.log('the same core, hot, on the page thread:', Math.round(hot * 100) + '% of a block');
+  await page.evaluate(async () => { Stage.stop(); await app.engine.ctx.suspend(); });
+  await page.waitForTimeout(800);
+  const hotBench = () => page.evaluate(() => { const S = app.song, sig = app.sigil, p = SigilPlan.compile(S, sig, { lens: false, flow: true }), a = p.auto, c = new SigilDSP.Core(44100, { warm: false }), L = new Float32Array(128), R = new Float32Array(128); c.command({ type: 'plan', events: p.events, count: p.count, sections: p.sections, nSec: p.nSec, total: p.total, bpm: 60 / S.spb, passes: 0, loop: p.loop, inst: p.inst, auto: { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves, sets: a.sets, evo: a.evo } }); c.command({ type: 'params', motion: 1, evolve: 0.8 }); c.command({ type: 'play', beat: S.total * 0.3, pass: 0 }); let b = 0; for (let i = 0; i < 6000; i++) { c.blockTime = b; b += 128 / 44100; c.process(L, R, 128); } const t = performance.now(); let v = 0; for (let i = 0; i < 6000; i++) { c.blockTime = b; b += 128 / 44100; c.process(L, R, 128); v = Math.max(v, c.act); } return { pct: Math.round((performance.now() - t) / 6000 / (128 / 44100 * 1000) * 100), v, nsec: p.nSec }; });
+  console.log('the same core, hot, on the page thread, with nothing else running:', await hotBench());
+  console.log('...and again:', await hotBench());
+  await page.evaluate(async () => { await app.engine.ctx.resume(); Stage.start(); });
+  await page.waitForTimeout(500);
+  console.log('as it is (terrain, hi-fi):', await sample());
+  await page.evaluate(() => { Stage.setAdaptive(false); Stage.setCraft('retro'); Stage.setRung(4); SoundVisuals.setMode('none'); });
+  console.log('lightest visuals:', await sample());
+  await page.evaluate(() => { Stage.stop(); document.querySelector('#stage').style.display = 'none'; });
+  console.log('no visuals at all:', await sample());
   await browser.close(); server.close(); process.exit(0);
 }
 

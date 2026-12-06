@@ -40,8 +40,7 @@ const Sound = (() => {
   const subs = new Set();
   const notify = () => subs.forEach((fn) => { try { fn(); } catch (e) { console.error('[sound:ui]', e); } });
   const keyOf = (sig) => sig.fusionKey || sig.reduced;
-  const ARCADE_KEYS = new Set(typeof Arcade !== 'undefined' ? Arcade.KEYS.filter((k) => k !== 'engine') : []);
-  const isArcadeKey = (k) => ARCADE_KEYS.has(k);
+  const isArcadeKey = (k) => SoundEngines.isMacro(k);       // (any engine's macros: those are the knobs an engine's panel resets and nudges)
   const lite = () => prefs.lite;
 
   /* ── Voice budget ────────────────────────────────────────────────────── */
@@ -93,7 +92,7 @@ const Sound = (() => {
     // The kit's FX (the D· knobs) are dealt from their own stream, so derive() stays as it was.
     // Then the song dresses the patch: a style's signature, a mood's values, an element's lean (SD.shape).
     // (and the arcade's macros, 05l: dealt from a stream of their own, so nothing above moves)
-    const arcade = typeof Arcade !== 'undefined' ? { ...Arcade.DEFAULTS, ...Arcade.derive(sig.hash) } : {};
+    const arcade = SoundEngines.own(sig.hash);
     const evolve = typeof Evolve !== 'undefined' ? Evolve.derive(sig.hash) : {};
     let base = SD.shape({ ...DEFAULTS, ...derived, ...SD.drumFx(sig.hash, variant), ...arcade, ...evolve }, app.song && app.song.cfg);
     // the world the sigil is dealt colours the base (a tape's warmth, an 8-bit crunch, a dream's haze); the knobs the listener has set are laid over it
@@ -120,7 +119,8 @@ const Sound = (() => {
       cur.o = { ...(e.o || {}) };
       cur.mut = 0;
       // a sigil this device has never tuned opens in the engine last chosen (a shared link's own patch, below, still wins)
-      if (!bank[key] && Prefs.get('sound.engine', 0) === 1) cur.o.engine = 1;
+      const lastEngine = Prefs.get('sound.engine', 0) | 0;
+      if (!bank[key] && lastEngine && SoundEngines.get(lastEngine)) cur.o.engine = lastEngine;
     }
     if (pending && pending.key === key) {
       cur.variant = pending.variant; cur.o = { ...pending.o };
@@ -1082,13 +1082,15 @@ const Sound = (() => {
       }
       notify();
     },
-    /** The sound engine: 0 the cube, 1 the arcade (05l). A patch field, so it is saved per sigil and carried in a link. */
-    get engine() { return cur.P && cur.P.engine === 1 ? 1 : 0; },
+    /** The sound engine: 0 the cube, or a registered engine's index. A patch field, so it is saved per sigil and carried in a link. */
+    get engine() { return cur.P && SoundEngines.get(cur.P.engine | 0) ? cur.P.engine | 0 : 0; },
+    /** The engine that plays, by id: false for the cube. */
+    get engineId() { const d = SoundEngines.get(this.engine); return d ? d.id : false; },
     setEngine(id) {
-      const v = id === 1 || id === 'arcade' ? 1 : 0;
+      const d = id ? SoundEngines.get(id) : null, v = d ? d.index : 0;
       Prefs.set('sound.engine', v);
       if (!app.sigil) { notify(); return; }
-      if (v) cur.o.engine = 1; else delete cur.o.engine;
+      if (v) cur.o.engine = v; else delete cur.o.engine;
       persist(); recompute(); refreshEngine(); notify();
     },
     toggleKeys(force) { prefs.keys = force ?? !prefs.keys; notify(); return prefs.keys; },

@@ -170,6 +170,7 @@
     <script src="src/core/05d-motion.js" onerror="SIGIL_FAIL(this)"></script>
     <script src="src/dsp/sigil-dsp.js"   onerror="SIGIL_FAIL(this)"></script>      <!-- MOVED here -->
     <script src="src/dsp/sigil-voices.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the other engines: strings, modes, analog, organ, FM, breath, fold, grains -->
+    <!-- ENGINES: voices -->
     <script src="src/dsp/sigil-arcade.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the arcade engine's four channels: FM lead, pulse bass, noise, arpeggio -->
     <script src="src/core/05e-master.js" onerror="SIGIL_FAIL(this)"></script>      <!-- reads SigilDSP's tables -->
     <script src="src/core/05f-style.js"  onerror="SIGIL_FAIL(this)"></script>      <!-- styles and elements; needs 05c -->
@@ -179,6 +180,7 @@
     <script src="src/core/05h-deliver.js" onerror="SIGIL_FAIL(this)"></script>     <!-- delivery: the end of a render, its loudness, its bits; needs 05e -->
     <script src="src/core/05l-arcade.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the arcade engine: its macros, and how it arranges a score -->
     <script src="src/core/05m-evolve.js" onerror="SIGIL_FAIL(this)"></script>      <!-- the ledger of the rite: what each pass does to the sound; needs SigilDSP -->
+    <!-- ENGINES: core -->
     <script src="src/core/05n-vision.js" onerror="SIGIL_FAIL(this)"></script>      <!-- what the movers do to the picture: reads the table the core plays; needs 05d and SigilDSP -->
     <script src="src/core/05o-visions.js" onerror="SIGIL_FAIL(this)"></script>     <!-- the full-scene visual styles' pixels and geometry; needs 05n -->
     

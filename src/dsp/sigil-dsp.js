@@ -123,7 +123,10 @@
       GRIT: 15, BITS: 16, HOLD: 17, FOLD: 18, DRIVE: 19, DUCK: 20, INTENSITY: 21,
       DPUNCH: 22, DBODY: 23, DDRIVE: 24, DCRUSH: 25, DBITS: 26, DHOLD: 27, DFILTER: 28,
       DSMASH: 29, DROOM: 30, DSIZE: 31, DECHO: 32, DTIME: 33,
-      // the arcade's sound macros (05l), read by its channels at note-on, so the movers can move them
+      // Six columns that belong to whichever engine is playing (only one does at a time). An engine's macros go here
+      // (docs/BUILDING-ENGINES.md): the core never looks at them, and adding an engine changes no table's layout.
+      M0: 34, M1: 35, M2: 36, M3: 37, M4: 38, M5: 39,
+      // the same columns, by the names the arcade (05l) gives them
       AFM: 34, APW: 35, ADRIVE: 36, ADECAY: 37 });
     const PSTRIDE = 40;
     const DEFAULT_PATCH = new Float64Array(PSTRIDE);
@@ -233,7 +236,7 @@
       return b ? Math.pow(2, led.data[b * EVS + EV_MOT] * Math.min(1, evolve) * 2) : 1;
     }
     /** Kinds whose row holds pitches: F (and F0, the glide's start, where it is one), and chord notes in P0… (PITCH_P: how many). */
-    const PITCH_F0 = new Uint8Array(32), PITCH_P = new Uint8Array(32), PITCHED = new Uint8Array(32);
+    const PITCH_F0 = new Uint8Array(64), PITCH_P = new Uint8Array(64), PITCHED = new Uint8Array(64);
     [KIND.LEAD, KIND.WAVE, KIND.VOX, KIND.FM, KIND.BOW, KIND.BELL, KIND.PAD, KIND.DRONE,
       KIND.PLUCK, KIND.MODAL, KIND.ANALOG, KIND.ORGAN, KIND.DX, KIND.BREATH, KIND.FOLD, KIND.CLOUD, KIND.ARC_FM, KIND.ARC_PULSE]
       .forEach((k) => { PITCHED[k] = 1; PITCH_F0[k] = 1; });
@@ -1100,7 +1103,21 @@
     /** Engines registered by sigil-voices.js: kind → init(c, v, src, o, pb, el), and its render is RENDER[kind].
         `own`: the engine reads nothing but its row and the section row (the arcade's), so it plays with no instrument table. */
     const EXT_INIT = [], EXT_OWN = [];
-    function registerVoice(kind, init, render, own) { EXT_INIT[kind] = init; RENDER[kind] = render; EXT_OWN[kind] = !!own; }
+    /** How much of the voice budget each level of audio-thread pressure leaves. */
+    const PRESSURE = [1, 0.75, 0.55, 0.4];
+    /**
+     * `own` true, or { own, pitched, f0, chordP }: the engine reads nothing but its row and the section row, so it plays with no instrument
+     * table, and a held note says so in AUX = 1 (for a seek to restart it). pitched: its F is a pitch, so the ledger's key moves it (true unless
+     * it says otherwise). f0: its F0 is one too. chordP: how many of P0… are chord notes. New engines use kinds from 32 up to 63 (docs/BUILDING-ENGINES.md).
+     */
+    function registerVoice(kind, init, render, own) {
+      if (!(kind > 0 && kind < 64) || kind !== (kind | 0)) throw new Error(`registerVoice: kind ${kind} must be a whole number from 1 to 63`);
+      if (EXT_INIT[kind] && EXT_INIT[kind] !== init) throw new Error(`registerVoice: kind ${kind} is already taken`);
+      EXT_INIT[kind] = init; RENDER[kind] = render;
+      const o = own && typeof own === 'object' ? own : { own: !!own };
+      EXT_OWN[kind] = !!o.own;
+      if (o.pitched !== undefined || kind >= 32) { PITCHED[kind] = o.pitched === false ? 0 : 1; PITCH_F0[kind] = o.f0 ? 1 : 0; PITCH_P[kind] = o.chordP | 0; }
+    }
     const RENDER = [];
     RENDER[KIND.LEAD] = rWave; RENDER[KIND.WAVE] = rWave; RENDER[KIND.VOX] = rVox; RENDER[KIND.FM] = rFm;
     RENDER[KIND.BOW] = rBow; RENDER[KIND.BELL] = rBell; RENDER[KIND.PAD] = rPad; RENDER[KIND.DRONE] = rDrone;
@@ -1141,9 +1158,14 @@
       }
       clear() { this.buf.fill(0); this.er.fill(0); this.z.fill(0); }
       run(inL, inR, outL, outR, n, wet) {
-        const buf = this.buf, len = this.len, base = this.base, pos = this.pos, g = this.g, z = this.z, y = this.y;
-        const er = this.er, M = this.erM, pre = this.pre, nT = this.nT, tD = this.tD, tL = this.tL, tR = this.tR, dc = this.dc;
+        const buf = this.buf, er = this.er, M = this.erM, pre = this.pre, nT = this.nT, tD = this.tD, tL = this.tL, tR = this.tR, dc = this.dc, len = this.len, base = this.base, pos = this.pos, g = this.g, z = this.z;
         const S8 = 0.3535533905932738;
+        // Unrolled, and in plain locals: every engine pays for the hall on every sample of every block, and this runs half as fast again as the loops over arrays it replaced. (The same arithmetic in the same order, to the bit.)
+        const b0_ = base[0], b1_ = base[1], b2_ = base[2], b3_ = base[3], b4_ = base[4], b5_ = base[5], b6_ = base[6], b7_ = base[7];
+        const l0 = len[0], l1 = len[1], l2 = len[2], l3 = len[3], l4 = len[4], l5 = len[5], l6 = len[6], l7 = len[7];
+        const g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3], g4 = g[4], g5 = g[5], g6 = g[6], g7 = g[7];
+        let p0 = pos[0], p1 = pos[1], p2 = pos[2], p3 = pos[3], p4 = pos[4], p5 = pos[5], p6 = pos[6], p7 = pos[7];
+        let z0 = z[0], z1 = z[1], z2 = z[2], z3 = z[3], z4 = z[4], z5 = z[5], z6 = z[6], z7 = z[7];
         let w = this.erW;
         this.dn = -this.dn; const dn = this.dn;               // anti-denormal: alternating tiny DC
         for (let i = 0; i < n; i++) {
@@ -1152,23 +1174,32 @@
           for (let t = 0; t < nT; t++) { const s = er[(w - tD[t]) & M]; el += s * tL[t]; erR += s * tR[t]; }
           const x = er[(w - pre) & M] + dn;
           w = (w + 1) & M;
-          for (let j = 0; j < 8; j++) y[j] = buf[base[j] + pos[j]];
-          const a0 = y[0] + y[1], a1 = y[0] - y[1], a2 = y[2] + y[3], a3 = y[2] - y[3];
-          const a4 = y[4] + y[5], a5 = y[4] - y[5], a6 = y[6] + y[7], a7 = y[6] - y[7];
+          const y0 = buf[b0_ + p0], y1 = buf[b1_ + p1], y2 = buf[b2_ + p2], y3 = buf[b3_ + p3], y4 = buf[b4_ + p4], y5 = buf[b5_ + p5], y6 = buf[b6_ + p6], y7 = buf[b7_ + p7];
+          const a0 = y0 + y1, a1 = y0 - y1, a2 = y2 + y3, a3 = y2 - y3;
+          const a4 = y4 + y5, a5 = y4 - y5, a6 = y6 + y7, a7 = y6 - y7;
           const b0 = a0 + a2, b1 = a1 + a3, b2 = a0 - a2, b3 = a1 - a3;
           const b4 = a4 + a6, b5 = a5 + a7, b6 = a4 - a6, b7 = a5 - a7;
-          z[0] += dc * ((b0 + b4) * S8 + x - z[0]); z[1] += dc * ((b1 + b5) * S8 - x - z[1]);
-          z[2] += dc * ((b2 + b6) * S8 + x - z[2]); z[3] += dc * ((b3 + b7) * S8 - x - z[3]);
-          z[4] += dc * ((b0 - b4) * S8 + x - z[4]); z[5] += dc * ((b1 - b5) * S8 - x - z[5]);
-          z[6] += dc * ((b2 - b6) * S8 + x - z[6]); z[7] += dc * ((b3 - b7) * S8 - x - z[7]);
-          for (let j = 0; j < 8; j++) { buf[base[j] + pos[j]] = z[j] * g[j]; if (++pos[j] >= len[j]) pos[j] = 0; }
-          outL[i] += (el + (y[0] + y[2] + y[4] + y[6]) * 0.3) * wet;
-          outR[i] += (erR + (y[1] + y[3] + y[5] + y[7]) * 0.3) * wet;
+          z0 += dc * ((b0 + b4) * S8 + x - z0); z1 += dc * ((b1 + b5) * S8 - x - z1);
+          z2 += dc * ((b2 + b6) * S8 + x - z2); z3 += dc * ((b3 + b7) * S8 - x - z3);
+          z4 += dc * ((b0 - b4) * S8 + x - z4); z5 += dc * ((b1 - b5) * S8 - x - z5);
+          z6 += dc * ((b2 - b6) * S8 + x - z6); z7 += dc * ((b3 - b7) * S8 - x - z7);
+          buf[b0_ + p0] = z0 * g0; if (++p0 >= l0) p0 = 0;
+          buf[b1_ + p1] = z1 * g1; if (++p1 >= l1) p1 = 0;
+          buf[b2_ + p2] = z2 * g2; if (++p2 >= l2) p2 = 0;
+          buf[b3_ + p3] = z3 * g3; if (++p3 >= l3) p3 = 0;
+          buf[b4_ + p4] = z4 * g4; if (++p4 >= l4) p4 = 0;
+          buf[b5_ + p5] = z5 * g5; if (++p5 >= l5) p5 = 0;
+          buf[b6_ + p6] = z6 * g6; if (++p6 >= l6) p6 = 0;
+          buf[b7_ + p7] = z7 * g7; if (++p7 >= l7) p7 = 0;
+          outL[i] += (el + (y0 + y2 + y4 + y6) * 0.3) * wet;
+          outR[i] += (erR + (y1 + y3 + y5 + y7) * 0.3) * wet;
         }
+        pos[0] = p0; pos[1] = p1; pos[2] = p2; pos[3] = p3; pos[4] = p4; pos[5] = p5; pos[6] = p6; pos[7] = p7;
+        z[0] = z0; z[1] = z1; z[2] = z2; z[3] = z3; z[4] = z4; z[5] = z5; z[6] = z6; z[7] = z7;
         this.erW = w;
       }
     }
-  
+
     /** Tempo-synced stereo echo, LP in the feedback; slews smoothly on tempo change. */
     class Delay {
       constructor(sr) {
@@ -1979,6 +2010,9 @@
         this.voices = [];
         for (let i = 0; i < POOL; i++) this.voices.push(new Voice());
         this.budget = clamp(opts.voices | 0 || 48, 8, POOL - 8);
+        this.budget0 = this.budget; this.pressure = 0;
+        this.tick = { type: 'tick', t: 0, beat: 0, pass: 0, playing: false, voices: 0, budget: 0, steals: 0, nans: 0, duck: 1, load: -1, meters: new Array(NBUS + 1).fill(0), moved: null, master: null, blk: 0, key: 0, pressure: 0, overruns: 0 };
+        this.tickMoved = []; this.tickMaster = {}; this.overruns = 0;
         this.order = 0; this.steals = 0; this.act = 0;
         this.killD = decayOf(0.004, sr);
         const mk = () => new Float32Array(BLOCK);
@@ -2039,7 +2073,7 @@
         this.liveEv = new Float64Array(LIVE_MAX * STRIDE); this.liveWhen = new Float64Array(LIVE_MAX);
         this.liveId = new Int32Array(LIVE_MAX); this.nLive = 0;
         this.setBpm(100);
-        if (opts.warm !== false) this.warmup();
+        if (opts.warm !== false) this.warmup(opts.warmMs | 0);
       }
   
       /* ── time & tables ── */
@@ -2252,9 +2286,8 @@
         for (let i = this.lower(beat - 512); i < this.ptr; i++) {
           const o = i * STRIDE, k = E[o + EV.KIND] & 255;
           // a held part: the cube's pad and drone, or a palette instrument in the pad's or the drone's slot
-          // (an arcade row says it is held in AUX: its P0 is a ratio or a frequency, not a slot)
-          const arc = k >= KIND.ARC_FM && k <= KIND.ARC_ARP;
-          if (k !== KIND.PAD && k !== KIND.DRONE && !(arc ? E[o + EV.AUX] === 1
+          // (an engine's own row says it is held in AUX: its P0 is whatever it likes, not a slot)
+          if (k !== KIND.PAD && k !== KIND.DRONE && !(EXT_OWN[k] ? E[o + EV.AUX] === 1
             : k >= KIND.PLUCK && ((E[o + EV.P0] | 0) === SLOT_PAD || (E[o + EV.P0] | 0) === SLOT_DRONE))) continue;
           if (E[o] + E[o + EV.DUR] > beat + 0.25) this.spawn(E, o, 0, beat - E[o], 0);
         }
@@ -2272,7 +2305,8 @@
         const E = this.ev, bpsS = this.bps / this.sr;
         let pos = 0, guard = 0;
         while (pos < n && this.playing && guard++ < 64) {
-          const reg = this.regOn, sp = reg ? null : this.spanNow(), lo = reg ? this.regLo : sp[0], hi = reg ? this.regHi : sp[1];
+          // (the span by two plain calls, not an array: this runs every block, and a block must make no garbage)
+          const reg = this.regOn, lo = reg ? this.regLo : this.spanLo(), hi = reg ? this.regHi : this.spanHi();
           const until = (hi - this.beat) / bpsS;
           if (until <= 0) { this.wrap(pos, lo, hi, reg); continue; }
           const seg = Math.min(n - pos, Math.ceil(until));
@@ -2298,7 +2332,7 @@
           this.open = false;
           if (this.passMax > 0 && this.pass >= this.passMax) { this.beat = hi; this.playing = false; this.emitT(pos); return; }
           this.autoSet();                                     // a new pass: the lanes evolve
-          [lo, hi] = this.spanNow();                          // and it may be another stretch of the rite (FLOW)
+          lo = this.spanLo(); hi = this.spanHi();             // and it may be another stretch of the rite (FLOW)
         }
         const span = hi - lo;
         this.beat = lo + (span > 0 && over > 0 ? over % span : 0);
@@ -2315,19 +2349,23 @@
         const turns = hi <= L.hi + 1e-9 && hi < this.total;       // it stops at the end of the body because another pass follows
         return ((f & 1) && turns) || ((f & 2) && this.pass > 0) || ((f & 4) && !turns) ? true : false;
       }
-      /** The stretch of the rite this pass plays: [from, to) in beats. */
-      spanNow() {
-        const t = this.total;
-        if (!this.loop) return [0, t];
-        return this.open ? [this.pass > 0 ? this.loop.lo : 0, t] : passSpan(t, this.loop, this.passMax, this.pass);
+      /** The stretch of the rite this pass plays: from spanLo() to spanHi(), in beats. The same answers as passSpan, without the array. */
+      spanLo() {
+        const L = this.loop;
+        return !L || this.pass <= 0 ? 0 : L.lo;
+      }
+      spanHi() {
+        const L = this.loop, t = this.total;
+        if (!L || this.open || !(L.hi < t)) return t;
+        return this.passMax > 0 && this.pass >= this.passMax - 1 ? t : L.hi;
       }
       /** Publish a transport segment: "at context time t the beat was b, moving at bps". */
       emitT(pos) {
         if (!this.onTransport) return;
-        const reg = this.regOn, sp = reg ? null : this.spanNow();
+        const reg = this.regOn;
         // `lat` is the limiter's look-ahead: the listener hears this moment that much later
         this.onTransport(this.blockTime + (pos + this.lat) / this.sr, this.beat, this.playing ? this.bps : 0,
-          reg ? this.regLo : sp[0], reg ? this.regHi : sp[1], this.pass + this.pass0, reg);
+          reg ? this.regLo : this.spanLo(), reg ? this.regHi : this.spanHi(), this.pass + this.pass0, reg);
       }
   
       /* ── messages (between blocks) ── */
@@ -2374,7 +2412,7 @@
             if (m.reverb != null) this.revT = +m.reverb;
             if (m.master != null) this.mgT = +m.master;
             if (m.waveOff != null) this.waveOff = +m.waveOff;
-            if (m.voices != null) this.budget = clamp(m.voices | 0, 8, POOL - 8);
+            if (m.voices != null) { this.budget0 = clamp(m.voices | 0, 8, POOL - 8); this.budget = Math.max(8, Math.round(this.budget0 * PRESSURE[this.pressure])); }
             if (m.motion != null) this.motion = Math.max(0, +m.motion || 0);
             if (m.evolve != null) this.evolve = clamp(+m.evolve || 0, 0, 1);
             if (m.pass0 != null) this.pass0 = Math.max(0, m.pass0 | 0);
@@ -2491,21 +2529,42 @@
           const fn = RENDER[v.kind];
           if (fn === undefined) { v.active = false; continue; }
           if (v.dampAt > 0 && v.age >= v.dampAt) { if (v.kd === 1 || v.dampC < v.kd) v.kd = v.dampC; v.dampAt = 0; }
-          fn(this, v, this.bL[v.bus], this.bR[v.bus], v.off, n);
+          const vbus = v.bus;
+          fn(this, v, this.bL[vbus], this.bR[vbus], v.off, n);
           v.off = 0;
+          /* (Each voice is looked at in its last sample: a filter that has gone bad stays bad, so that finds who did it in no time at all.
+             Every bus is then read through once, after them all, for whatever that missed. This used to read the bus once per voice.) */
           /* A voice that has made a number that is not one would be carried by the bus's filters for ever (an IIR keeps what it is given): that
              whole part would be silent from here on, and the drums, on their own bus, would play on. It is found where it is made, its
              samples are put right, and it is let go. (Nothing is expected to come of this: it is here because nothing else is.) */
-          const bl = this.bL[v.bus], br = this.bR[v.bus];
+          const tail = this.bL[vbus][n - 1] + this.bR[vbus][n - 1];
+          if (tail !== tail || tail === Infinity || tail === -Infinity) { this.cleanBus(vbus, n); v.active = false; this.nans++; }
+        }
+        for (let b = 0; b < NBUS; b++) {
+          if (!this.used[b]) continue;
+          const bl = this.bL[b], br = this.bR[b];
           let sum = 0;
           for (let j = 0; j < n; j++) sum += bl[j] + br[j];
-          if (sum !== sum || sum === Infinity || sum === -Infinity) {
-            for (let j = 0; j < n; j++) { if (!(bl[j] > -64 && bl[j] < 64)) bl[j] = 0; if (!(br[j] > -64 && br[j] < 64)) br[j] = 0; }
-            v.active = false; this.nans++;
-          }
+          if (sum !== sum || sum === Infinity || sum === -Infinity) { this.cleanBus(b, n); this.nans++; }
         }
         this.act = act;
         this.mixdown(outL, outR, n, postL, postR);
+      }
+      /** Put a bus's bad samples right, so its filters are not carrying them for ever. */
+      cleanBus(b, n) {
+        const bl = this.bL[b], br = this.bR[b];
+        for (let j = 0; j < n; j++) { if (!(bl[j] > -64 && bl[j] < 64)) bl[j] = 0; if (!(br[j] > -64 && br[j] < 64)) br[j] = 0; }
+      }
+      /**
+       * The audio thread is short of time (the host's governor, sigil-worklet.js): play fewer voices, at once, rather than miss a block.
+       * Level 0 is everything; 1, 2 and 3 hold the budget to three quarters, a little over half and two fifths. Only ever on the stage: a render has all
+       * the time it wants and is never told this, so what it writes is what it always wrote.
+       */
+      setPressure(level) {
+        const L = clamp(level | 0, 0, 3);
+        if (L === this.pressure) return;
+        this.pressure = L;
+        this.budget = Math.max(8, Math.round(this.budget0 * PRESSURE[L]));
       }
       updateFx(c) {
         const pb = this.rowAt(this.beat), S = this.rowS;
@@ -2553,7 +2612,7 @@
         const T = this.secT;
         if (!T) return 0;
         let b = beat + 1.5;
-        if (this.total > 0 && !this.regOn) { const sp = this.spanNow(); if (b >= sp[1]) b = passSpan(this.total, this.loop, this.passMax, this.pass + 1)[0] + b - sp[1]; }
+        if (this.total > 0 && !this.regOn) { const hi = this.spanHi(); if (b >= hi) b = (this.loop && this.loop.hi < this.total ? this.loop.lo : 0) + b - hi; }
         return T[2 * this.nSec + this.secBase(b) / PSTRIDE];
       }
       mixdown(outL, outR, n, postL, postR) {
@@ -2852,14 +2911,16 @@
         const m = pk * tg * MAKEUP;
         if (m > this.meters[NBUS]) this.meters[NBUS] = m;
       }
+      /** What the page is told, about 25 times a second. One object, refilled: none of this is garbage for the audio thread to collect. */
       tickInfo(t, load) {
-        const m = this.meters, meters = new Array(m.length);
+        const I = this.tick, m = this.meters, meters = I.meters;
         for (let i = 0; i < m.length; i++) { meters[i] = m[i]; m[i] = 0; }
         // What each lane adds right now (column units): lets the page check that it and the core agree.
         let moved = null;
         if (this.auOn) {
           const au = this.au;
-          moved = new Array(au.n);
+          moved = this.tickMoved;
+          moved.length = au.n;
           for (let j = 0; j < au.n; j++) {
             moved[j] = (this.auD[j] !== 0 ? autoCurve(au.curves, au.len, au.step, this.auB + j, this.beat, this.auM[j]) * this.auD[j] : 0) + this.auS[j];
           }
@@ -2871,31 +2932,103 @@
         if (M.on && !M.stem) {
           const G = M.gr, lim = M.lim;
           // `sig` is the plan the core holds; `ride` and `grain` what it is doing with it at this moment.
-          master = { k: M.kE, n: M.kN, lo: G[0], mid: G[1], hi: G[2], glue: G[3], lim: lim.gr, tp: lim.tp,
-            ceil: Math.pow(10, M.v[MA.CEIL] / 20), sig: this.planSig, ride: this.rideS, grain: this.nzS };
+          master = this.tickMaster;
+          master.k = M.kE; master.n = M.kN; master.lo = G[0]; master.mid = G[1]; master.hi = G[2]; master.glue = G[3]; master.lim = lim.gr; master.tp = lim.tp;
+          master.ceil = Math.pow(10, M.v[MA.CEIL] / 20); master.sig = this.planSig; master.ride = this.rideS; master.grain = this.nzS;
           M.kE = 0; M.kN = 0; G.fill(1); lim.gr = 1; lim.tp = 0;
         }
-        return { type: 'tick', t, beat: this.beat, pass: this.pass + this.pass0, playing: this.playing, voices: this.act,
-          budget: this.budget, steals: this.steals, nans: this.nans, duck: this.duckG, load, meters, moved, master,
-          blk: this.evBlk, key: this.evSt };
+        I.t = t; I.beat = this.beat; I.pass = this.pass + this.pass0; I.playing = this.playing; I.voices = this.act;
+        I.budget = this.budget; I.steals = this.steals; I.nans = this.nans; I.duck = this.duckG; I.load = load; I.moved = moved; I.master = master;
+        I.blk = this.evBlk; I.key = this.evSt; I.pressure = this.pressure; I.overruns = this.overruns;
+        return I;
       }
-      /** Run every voice kind briefly so the JIT compiles the hot loops before the first note. */
-      warmup() {
+      /**
+       * Run everything before anything sounds, for long enough that the JIT has compiled it: every voice of every registered engine, and the
+       * whole chain behind them. It is the difference between a clean start and a stutter. A cold loop runs some thirty times slower than a
+       * hot one, and on a modest machine the first seconds of a rite were spending over twenty blocks' worth of time on some blocks.
+       * `ms`: how long to go on for (the worklet asks for a few hundred, in its constructor, while nothing is playing). Without it, a token
+       * run, for hosts that have all the time they want. Nothing it does can be heard: every voice, delay line and meter is emptied after it.
+       */
+      warmup(ms = 0) {
         const row = new Float64Array(STRIDE), sL = new Float32Array(BLOCK), sR = new Float32Array(BLOCK);
         row[EV.F] = 220; row[EV.DUR] = 0.5; row[EV.VEL] = 0.3; row[EV.AUX] = 2000;
         row[EV.P0] = 1.5; row[EV.P1] = 0.05; row[EV.P2] = 0.3; row[EV.P3] = 1; row[EV.P4] = 1; row[EV.P5] = 4; row[EV.SEED] = 7;
         const kinds = [KIND.LEAD, KIND.WAVE, KIND.VOX, KIND.FM, KIND.BOW, KIND.BELL, KIND.PAD, KIND.DRONE,
           KIND.KICK, KIND.SNARE, KIND.HAT, KIND.NOISE, KIND.FIRE, KIND.TOM];
-        for (let rep = 0; rep < 3; rep++) {
-          for (const k of kinds) { row[EV.KIND] = k; row[EV.BUS] = k >= KIND.KICK ? B_DRUMS : 0; this.spawn(row, 0, 0, 0, 0); }
-          for (let k = 0; k < EXT_OWN.length; k++) if (EXT_OWN[k]) { row[EV.KIND] = k; row[EV.BUS] = 0; this.spawn(row, 0, 0, 0, 0); }
+        // A plain instrument table, for the engines that read one: it need not sound good, only run the code. Taken away again after, so no
+        // note is ever played from it. Each go round it turns to other values, so that a loop's branches are all run, and none is compiled as if it were the only one.
+        const inst = this.inst, T = new Float64Array(NINST * IST);
+        const until = ms > 0 ? Date.now() + ms : 0, reps = ms > 0 ? 1e6 : 3;
+        for (let rep = 0; rep < reps; rep++) {
+          T.fill(0.5);
+          for (let s = 0; s < NINST; s++) { const b = s * IST; T[b + 1] = 0.3; T[b + 2] = rep % 5; T[b + 3] = 1 + (rep % 7); T[b + 9] = 2; T[b + 20] = rep & 1; T[b + 22] = (rep & 1) * 8; }
+          this.inst = T;
+          row[EV.F] = 110 * (1 + (rep % 4)); row[EV.VEL] = 0.2 + 0.1 * (rep % 3); row[EV.DUR] = rep & 1 ? 0.04 : 0.5; row[EV.SEED] = 7 + rep;
+          for (let i = 0; i < kinds.length; i++) { const k = kinds[i]; row[EV.KIND] = k; row[EV.BUS] = k >= KIND.KICK ? B_DRUMS : i % 5; this.spawn(row, 0, 0, 0, 0); }
+          for (let k = 0; k < EXT_INIT.length; k++) if (EXT_INIT[k]) { row[EV.KIND] = k; row[EV.BUS] = k % 5; row[EV.P0] = EXT_OWN[k] ? 1.5 : rep % NINST; this.spawn(row, 0, 0, 0, 0); }
           for (let b = 0; b < 16; b++) this.process(sL, sR, BLOCK);
+          if (until && Date.now() >= until) break;
         }
-        this.panic();
-        this.order = 0; this.steals = 0;
+        this.inst = inst;
+        for (const v of this.voices) v.active = false;
+        this.silence();
+        this.order = 0; this.steals = 0; this.nans = 0; this.act = 0;
+      }
+      /** Every tail in the chain emptied: nothing left over from before is heard after. */
+      silence() {
+        for (const fx of [this.reverb, this.delay, this.chorus, this.room, this.echo]) if (fx && fx.clear) fx.clear();
+        for (const k in this) { const f = this[k]; if (f && f.constructor !== Object && typeof f.clear === 'function' && k !== 'voices') f.clear(); }
+        for (let b = 0; b < this.bL.length; b++) { this.bL[b].fill(0); this.bR[b].fill(0); }
+        this.meters.fill(0);
       }
     }
-  
+
+    /* ── §6b THE UNDERSTUDY: the rite rehearsed in silence before the curtain ─────────────────
+       A cold loop runs many times slower than a compiled one, and the JIT compiles for the shapes it is actually shown: nothing
+       synthetic does it as well as the music itself. Measured, the first seconds of a rite spent well over budget on hundreds of blocks.
+       So when a song is loaded and nothing is playing (the reduction, a few seconds of it), a second core plays the real plan silently, a
+       block at a time, between the audio blocks. It shares the compiled code with the core that matters and no state at all: its voices,
+       its delay lines and its output are its own and go nowhere. When the music starts it stops at once. */
+    class Understudy {
+      constructor(sr) {
+        this.c = new Core(sr, { warm: false });
+        this.L = new Float32Array(BLOCK); this.R = new Float32Array(BLOCK);
+        this.active = false; this.left = 0; this.since = 0; this.t = 0; this.first = true; this.total = 0;
+      }
+      /** Hear a command given to the real core. Only what makes up the sound is passed on: never the transport. */
+      hear(m, playing) {
+        switch (m.type) {
+          case 'plan':
+            this.c.command(m);
+            this.total = +m.total || 0;
+            // The first song has the code to compile; after that it is only the shapes that this one adds.
+            if (!playing && this.total > 0) { this.left = this.first ? 1400 : 300; this.first = false; this.jump(0); this.active = true; }
+            break;
+          case 'sections': case 'auto': case 'evo': case 'tables': case 'inst': case 'params': case 'master': this.c.command(m); break;
+          case 'play': case 'seek': case 'region': this.stop(); break;
+        }
+      }
+      jump(i) {
+        // from a little way in, where the music has got going, and on through the rite
+        this.c.command(i ? { type: 'seek', beat: this.total * (0.2 + (0.13 * i) % 0.7), chase: true } : { type: 'play', beat: this.total * 0.2, pass: 0 });
+      }
+      /** One block's rehearsal. */
+      rehearse() {
+        if (!this.active) return;
+        const c = this.c;
+        c.blockTime = this.t; this.t += BLOCK / c.sr;
+        c.process(this.L, this.R, BLOCK);
+        if (++this.since >= 400) { this.since = 0; this.jump(1 + (this.left % 7)); }
+        if (--this.left <= 0) this.stop();
+      }
+      stop() {
+        if (!this.active) return;
+        this.active = false;
+        this.c.command({ type: 'stop', fade: 0.01 });
+        this.c.panic();
+      }
+    }
+
     /* ── §7 OFFLINE: render a time range of a job (Worker and Node bench share this) ── */
     /** A core set up to play `job` from `from` seconds: cube, hall, plan, levels, amounts, master plan. */
     function coreFor(job, from) {
@@ -2960,8 +3093,8 @@
       EV_KEY, EV_MOT, EV_BUS, EV_COL, EVS, evoBlockOf, evoKey, evoReach, hash01, passSpan, beatsOf, locate,
       NINST, IST, registerVoice,
       // what an engine in another file needs of this one (sigil-voices.js)
-      kit: Object.freeze({ sinAt, tabAt, svfSet, decayOf, coefOf, envStart, common, sat, clamp, NZ, TAU, BLOCK, TLEN, PA, PSTRIDE, EV, KIND, BUS }),
+      kit: Object.freeze({ sinAt, tabAt, svfSet, decayOf, coefOf, envStart, common, sat, clamp, NZ, TAU, BLOCK, TLEN, PA, PSTRIDE, EV, KIND, BUS, registerVoice }),
       MA, MSTRIDE, MASTER_REST, BAND_EDGES, NBAND, kWeight, kSum, truePeak, probeHop, planSig,
-      Core, Limiter, MasterChain: Master, Probe, buildTables, buildCell, renderRange, probeRange,
+      Core, Understudy, Limiter, MasterChain: Master, Probe, buildTables, buildCell, renderRange, probeRange,
     });
   })(typeof globalThis !== 'undefined' ? globalThis : self);

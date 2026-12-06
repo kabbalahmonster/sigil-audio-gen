@@ -218,7 +218,6 @@ const SoundVisuals = (() => {
       g.lineWidth = 1;
       g.stroke();
     }
-    // the horizon, lit
   }
 
   /* ── Orbit ───────────────────────────────────────────────────────────── */

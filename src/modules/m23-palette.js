@@ -32,7 +32,7 @@ const PalettePanel = (() => {
   const rows = new Map();    // role → { sel, play }
 
   /** What the compiler will play with, for the song that is loaded. */
-  const arcadeOn = () => hasSound && Sound.engine === 1;
+  const arcadeOn = () => hasSound && Sound.engine !== 0;   // (any engine of its own plays every part: there is no palette to show)
   function current() {
     if (!app.sigil || !app.song || typeof Palette === 'undefined' || arcadeOn()) return null;
     const P = patch();

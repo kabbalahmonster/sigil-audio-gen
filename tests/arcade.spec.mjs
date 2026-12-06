@@ -240,8 +240,12 @@
      const o = { engine: 1, aDensity: 0.4, aComplex: 0.8, aSwing: 0.25, aBright: 0.7, aFm: 0.6, aPw: 0.125, aDrive: 0.5, aDrums: 0.9, aDecay: 1.5, aArp: 4, aSpace: 0.3 };
      const back = J(`SoundDesign.decodePatch(SoundDesign.encodePatch(${JSON.stringify(o)}, 0)).o`);
      ok(Object.keys(o).every((k) => back[k] === o[k]), 'a patch code (a link, a library entry) carries the engine and every macro', JSON.stringify(back));
-     const clampd = J(`SoundDesign.decodePatch(SoundDesign.encodePatch({ engine: 7, aArp: 2.6, aPw: 3 }, 0)).o`);
-     ok(clampd.engine === 1 && clampd.aArp === 3 && clampd.aPw === 0.5, 'and holds each to its range');
+     const clampd = J(`SoundDesign.decodePatch(SoundDesign.encodePatch({ engine: 99, aArp: 2.6, aPw: 3 }, 0)).o`);
+     ok(clampd.engine === 63 && clampd.aArp === 3 && clampd.aPw === 0.5, 'and holds each to its range');
+     // A link may name an engine this build does not have: it keeps the name, so nothing is lost, and the cube plays.
+     const kept = J(`SoundDesign.decodePatch(SoundDesign.encodePatch({ engine: 7 }, 0)).o.engine`);
+     const fallback = J(`(() => { const a = rowsOf('KRSTVM', { engine: 7 }), b = rowsOf('KRSTVM'); return JSON.stringify(a.rows) === JSON.stringify(b.rows) && JSON.stringify(a.sections) === JSON.stringify(b.sections); })()`);
+     ok(kept === 7 && fallback, 'an engine this build does not have stays in the patch, and the cube plays');
      const mut = J(`(() => { const sig = buildSigil('KRSTVM'); let same = true; for (let n = 1; n < 40; n++) { const m = SoundDesign.mutate(sig.hash, n, { engine: 1, aArp: 2, wave: 3 }, { engine: 1 }); if (m.engine !== 1) same = false; } return same; })()`);
      ok(mut, 'Mutate never switches the engine');
      const own = J(`[Arcade.derive(buildSigil('KRSTVM').hash), Arcade.derive(buildSigil('KRSTVM').hash), Arcade.derive(buildSigil('PLNGR').hash)]`);

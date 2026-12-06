@@ -132,7 +132,7 @@ class Engine {
     await c.audioWorklet.addModule(Engine.WORKLET_URL);
     const node = new AudioWorkletNode(c, 'sigil-engine', {
       numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2],
-      processorOptions: { voices: Engine.voiceBudget(), tickHz: 25 },
+      processorOptions: { voices: Engine.voiceBudget(), tickHz: 25, warmMs: 250 },
     });
     node.port.onmessage = (e) => this._onMessage(e.data);
     node.onprocessorerror = (e) => { this.stats.errors++; console.error('[engine] DSP processor failed', e); };
@@ -161,7 +161,7 @@ class Engine {
       case 'transport': this.clock.push(d); break;
       case 'tick':
         Object.assign(this.stats, { voices: d.voices, budget: d.budget, steals: d.steals, load: d.load, meters: d.meters, beat: d.beat,
-          pass: d.pass | 0, moved: d.moved || null, master: d.master || null });
+          pass: d.pass | 0, moved: d.moved || null, master: d.master || null, pressure: d.pressure | 0, overruns: d.overruns | 0 });
         for (const fn of this._tickSubs) { try { fn(d); } catch (e) { console.error('[engine:tick]', e); } }
         break;
       case 'error': this.stats.errors++; console.error('[dsp]', d.msg); break;
@@ -284,7 +284,7 @@ class Engine {
 
   /* ── live playing & ritual sounds ── */
   noteOn({ midi, deg = 0, vel = 0.8, timbre = 'glass' }) {
-    const id = ++this._noteId, row = SigilPlan.liveNote(midi, deg, vel, timbre, this.pal, this.arcade);
+    const id = ++this._noteId, row = SigilPlan.liveNote(midi, deg, vel, timbre, this.pal, this.soundEngine);
     this.post({ type: 'noteOn', id, row }, [row.buffer]);
     let done = false;
     return { id, release: () => { if (!done) { done = true; this.post({ type: 'noteOff', id }); } } };

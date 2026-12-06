@@ -125,6 +125,9 @@ const SoundUI = (() => {
   const held = new Map();
   let scope, cube, voiceSel, modeSel, liteBox, lensBox, vowBox, arcBox, verbBox, dreamLbl, keyBtn, freezeBtn, libList;
   let engBtns = [], cubeBox, arcadeBox, chip;
+  /** Each registered engine's own box of controls, by index. The arcade's is drawn up here; any other's comes from its descriptor's `ui`. */
+  const engineBoxes = new Map(), ENGINE_KNOBS = [];
+  const enginesToShow = () => [{ index: 0, id: 'cube', name: 'Cube' }, ...SoundEngines.list().filter((d) => !d.ready || d.ready())];
 
   /* ── Knob ───────────────────────────────────────────────────────────── */
 
@@ -449,10 +452,10 @@ const SoundUI = (() => {
 
   /** Show the controls of the engine that is playing, and only those. */
   function showEngine() {
-    const arc = hasArcade && Sound.engine === 1;
-    if (cubeBox) cubeBox.hidden = arc;
-    if (arcadeBox) arcadeBox.hidden = !arc;
-    engBtns.forEach((b, i) => { const onIt = (i === 1) === arc; b.setAttribute('aria-pressed', String(onIt)); b.classList.toggle('on', onIt); });
+    const on = Sound.engine;
+    if (cubeBox) cubeBox.hidden = on !== 0;
+    for (const [i, box] of engineBoxes) box.hidden = i !== on;
+    engBtns.forEach((b) => { const onIt = +b.dataset.engine === on; b.setAttribute('aria-pressed', String(onIt)); b.classList.toggle('on', onIt); });
   }
 
   /* ── Refresh ─────────────────────────────────────────────────────────── */
@@ -488,7 +491,7 @@ const SoundUI = (() => {
     raf = requestAnimationFrame(() => {
       if (!voiceSel) return;
       const st = Sound.state();
-      for (const d of KNOBS.concat(DRUM_KNOBS, DRUM_FX_KNOBS, ARCADE_KNOBS)) {
+      for (const d of KNOBS.concat(DRUM_KNOBS, DRUM_FX_KNOBS, ARCADE_KNOBS, ENGINE_KNOBS)) {
         if (d.name === 'tempo') continue;
         if (knobs[d.name]) knobs[d.name].set(st.P && st.P[d.name] != null ? st.P[d.name] : d.idle ?? d.min);
       }
@@ -507,7 +510,10 @@ const SoundUI = (() => {
       dreamLbl.textContent = app.sigil && st.tables
         ? `dream ${st.variant} · ${st.tables.D.mult}×+${st.tables.D.off}`
         : 'cast to dream';
-      if (Sound.engine === 1) paintChip(); else { paintScope(); paintCube(); }
+      const playing = SoundEngines.get(Sound.engine);
+      if (!playing) { paintScope(); paintCube(); }
+      else if (playing.id === 'arcade') paintChip();
+      else if (playing.ui && playing.ui.paint) { const box = engineBoxes.get(playing.index), cv = box && box.querySelector('canvas'); if (cv) playing.ui.paint(cv, Sound.state()); }
     });
   }
 
@@ -570,13 +576,13 @@ const SoundUI = (() => {
 
   UI.section({ id: 'sound', title: 'Sound & Patch', order: 12, build(el) {
     const mk = (list) => h('div', { class: 'kb-grid' }, list.map((d) => { const k = knob(d); knobs[d.name] = k; return k.el; }));
-    engBtns = (hasArcade ? Arcade.ENGINES : [['cube', 'Cube']]).map(([id, name], i) => UI.button(name, () => {
+    engBtns = enginesToShow().map((E) => UI.button(E.name, () => {
       if (!app.sigil) { toast('Cast a sigil first', true); return; }
-      Sound.setEngine(i);
+      Sound.setEngine(E.index ? E.id : 0);
       if (typeof renderMeta === 'function' && app.song) renderMeta();
-      toast(i ? 'Arcade: four channels play every part' : 'Cube: the sigil’s own wavetable voices', true);
-      UI.announce(`${name} sound engine`);
-    }, { 'aria-pressed': 'false', title: i ? 'A four-channel retro machine: FM lead, pulse bass, noise percussion, arpeggiated chords' : 'The sigil’s wavetable cube, its voices and the palette' }));
+      toast(E.index === 0 ? 'Cube: the sigil’s own wavetable voices' : E.id === 'arcade' ? 'Arcade: four channels play every part' : `${E.name}: ${E.blurb || 'a sound engine of its own'}`, true);
+      UI.announce(`${E.name} sound engine`);
+    }, { 'data-engine': String(E.index), 'aria-pressed': 'false', title: E.index === 0 ? 'The sigil’s wavetable cube, its voices and the palette' : E.blurb || E.name }));
     chip = h('canvas', { class: 'snd-chip', width: 280, height: 120, 'aria-hidden': 'true' });
     arcadeBox = h('div', { class: 'snd-arcade', hidden: true },
       UI.note('A four-channel machine plays every part, the kit included: an FM lead (lead, second voice, choir, bells), a pulse bass (bass, drone), a noise channel (every drum) and a chord channel that arpeggiates each chord. These macros are shared by all four.'),
@@ -585,6 +591,21 @@ const SoundUI = (() => {
       h('div', { class: 'sgrow' },
         UI.button('Shuffle', () => Sound.mutate(true), { title: 'Nudge the arcade’s macros' }),
         UI.button('Reset macros', () => Sound.reset(true), { title: 'Back to this sigil’s own arcade sound' })));
+    if (SoundEngines.get('arcade')) engineBoxes.set(SoundEngines.get('arcade').index, arcadeBox);
+    // Every other engine's controls are drawn from its descriptor: knobs for its macros, and a canvas if it paints one.
+    const otherBoxes = SoundEngines.list().filter((d) => d.id !== 'arcade').map((d) => {
+      const groups = (d.ui && d.ui.groups) || [];
+      for (const [, list] of groups) ENGINE_KNOBS.push(...list);
+      const box = h('div', { class: 'snd-arcade', hidden: true },
+        UI.note(d.blurb || d.name),
+        ...(d.ui && d.ui.paint ? [h('canvas', { class: 'snd-chip', width: 280, height: 120, 'aria-hidden': 'true' })] : []),
+        ...groups.flatMap(([title, list]) => [h('div', { class: 'snd-h' }, title), mk(list)]),
+        h('div', { class: 'sgrow' },
+          UI.button('Shuffle', () => Sound.mutate(true), { title: `Nudge ${d.name}’s macros` }),
+          UI.button('Reset macros', () => Sound.reset(true), { title: `Back to this sigil’s own ${d.name} sound` })));
+      engineBoxes.set(d.index, box);
+      return box;
+    });
     const grid = mk(KNOBS);
     const drumGrid = mk(DRUM_KNOBS);
     const drumFxGrid = mk(DRUM_FX_KNOBS);
@@ -634,7 +655,7 @@ const SoundUI = (() => {
     el.append(
       h('div', { class: 'snd-h', style: 'margin-top:4px' }, 'Sound engine'),
       h('div', { class: 'snd-eng', role: 'group', 'aria-label': 'Sound engine' }, engBtns),
-      cubeBox, arcadeBox,
+      cubeBox, arcadeBox, ...otherBoxes,
       h('div', { class: 'sgrow' }, keyBtn, UI.button('Copy patch code', () => copy(Sound.code()))),
       h('div', { class: 'snd-h' }, 'Patch library'),
       h('div', { class: 'sgrow' },

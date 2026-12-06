@@ -531,6 +531,8 @@
       let lfo = v.t, a1 = v.cf[0], a2 = v.cf[1], a3 = v.cf[2];
       const cf = v.cf;
       let vibOn = v.lv[7];
+      // Read once: this loop is the dearest in the program, and these do not change within it. (The arithmetic is untouched, to the bit.)
+      const vgl = v.gl, vgr = v.gr, vlvl = v.lvl, drvD = 0.7 + 0.3 * drv, hasSub = subL > 0.001, hasNoise = noiseL > 0.0005, hasDrive = drv > 1, hasVib = vibD > 0;
       while (i < n) {
         const m = Math.min(n - i, 32);
         // the filter, once a sub-block
@@ -545,7 +547,7 @@
         for (; i < end; i++) {
           if (gl !== 1) { gl += (1 - gl) * glC; if (gl > 0.99995 && gl < 1.00005) gl = 1; }
           let mod = gl;
-          if (vibD > 0) { vp += vibI; if (vp >= 1) vp -= 1; mod *= 1 + vibD * vibOn * sinAt(vp) * 0.5; }
+          if (hasVib) { vp += vibI; if (vp >= 1) vp -= 1; mod *= 1 + vibD * vibOn * sinAt(vp) * 0.5; }
           let sl = 0, sr_ = 0;
           for (let u = 0; u < nU; u++) {
             const dt = inc[u] * mod * (1 + q[u]);
@@ -565,9 +567,9 @@
             } else { const pp = p - pwNow; x = 0.5 * (2 * p - 1 - blep(p, dt)) + 0.5 * ((p < pwNow ? 1 : -1) + blep(p, dt) - blep(pp < 0 ? pp + 1 : pp, dt) - (2 * pwNow - 1)); }
             sl += x * gLs[u]; sr_ += x * gRs[u];
           }
-          if (subL > 0.001) { psub += inc[0] * mod * 0.5; if (psub >= 1) psub -= 1; const sb = sinAt(psub) * subL; sl += sb; sr_ += sb; }
-          if (noiseL > 0.0005) { r ^= r << 13; r ^= r >>> 17; r ^= r << 5; const nz = r * NZ * noiseL; sl += nz; sr_ += nz; }
-          if (drv > 1) { sl = sat(sl * drv) / (0.7 + 0.3 * drv); sr_ = sat(sr_ * drv) / (0.7 + 0.3 * drv); }
+          if (hasSub) { psub += inc[0] * mod * 0.5; if (psub >= 1) psub -= 1; const sb = sinAt(psub) * subL; sl += sb; sr_ += sb; }
+          if (hasNoise) { r ^= r << 13; r ^= r >>> 17; r ^= r << 5; const nz = r * NZ * noiseL; sl += nz; sr_ += nz; }
+          if (hasDrive) { sl = sat(sl * drv) / drvD; sr_ = sat(sr_ * drv) / drvD; }
           // two poles each, twice: 24 dB
           let v3 = sl - l2, v1 = a1 * l1 + a2 * v3, v2 = l2 + a2 * l1 + a3 * v3; l1 = 2 * v1 - l1; l2 = 2 * v2 - l2;
           v3 = v2 - l4; v1 = a1 * l3 + a2 * v3; let v2b = l4 + a2 * l3 + a3 * v3; l3 = 2 * v1 - l3; l4 = 2 * v2b - l4;
@@ -580,7 +582,7 @@
           else { e -= rC * e; if (e < 1e-5) { st = 0; break; } }
           if (gate > 0 && --gate === 0) st = 3;
           const k = e * kf; kf *= kd;
-          L[i] += yl * k * v.gl * v.lvl; R[i] += yr * k * v.gr * v.lvl;
+          L[i] += yl * k * vgl * vlvl; R[i] += yr * k * vgr * vlvl;
         }
         if (st === 0) break;
       }

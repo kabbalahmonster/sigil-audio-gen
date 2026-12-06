@@ -98,6 +98,11 @@ const Stage = (() => {
     else if (st.good > (S.rung === 2 ? Math.max(st.upWait, 45000) : st.upWait) && S.rung > RANGE[S.craft][0]) setRung(S.rung - 1);
   }
 
+  // The audio thread is short of time: the sound comes first. One rung down straight away, and no climbing back while it lasts.
+  Hooks.on('stability', (level) => {
+    if (level > 0 && S.adaptive) { setRung(S.rung + 1); st.upWait = Math.max(st.upWait, 30000); }
+  });
+
   /* ── the loop ── */
   function loop(ts) {
     raf = requestAnimationFrame(loop);

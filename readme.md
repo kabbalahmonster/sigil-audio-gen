@@ -265,7 +265,7 @@ core plays, with the core's own functions, and says what that looks like.
 
 **Rendering: Auto, Hi-fi or Retro.** (Tools → Visuals.) On a weak machine SIGIL does not draw the same picture worse: it draws another way, the way the machines of the eighties and nineties did (`06d-framebuffer.js`). The whole frame is an array of pixels at an exact whole-number division of the screen, shown without smoothing, so a pixel is a clean square. Lines are Bresenham's, with no antialiasing, and solid: a faint line is a dim line, never a dotted one. Areas are ordered dither between neighbouring levels of each channel, so a gradient has grain and not a checkerboard. Letters are 1-bit shapes. Scenes animate on twos and threes while the seal keeps the full rate, and the dearest are interlaced, as a television was. It presents the part of the Canvas interface the drawing code uses, so every style and module draws on it unchanged. Auto starts in hi-fi and steps down only when frames run long: glow first, then retro at 360, 270 and 180 lines, then 30 fps. Coming back from retro to hi-fi wants a long clear run, since it is a change of look. Retro is also simply a look, and can be chosen on any machine. Nothing here touches the music.
 
-**The stage: Full screen or Contained.** One choice, for every style (`F`, the button in the bar, or Tools → Visuals). Every style is drawn into one rectangle (`Visions.viewport`) as if it were the screen, so each has a single composition; contained, the renderer closes a soft-edged disk round the seal over it. The two travel into each other over about three quarters of a second while the rite plays. It is the viewer's setting, kept in their preferences, and it changes nothing you hear.
+**The stage: Full screen or Contained.** One choice, for every style (`F`, the button in the bar, or Tools → Visuals). Every style is drawn into one rectangle (`Visions.viewport`) as if it were the screen, so each has a single composition; contained, the renderer closes a soft-edged disk round the seal over it. The two travel into each other over about three quarters of a second while the rite plays. It opens Contained. It is the viewer's setting, kept in their preferences, and it changes nothing you hear.
 
 **The seal is the show.** Every style now draws under the seal, and contrast is made before light: the picture is darkened behind the wheel, every line of the seal is cut out of it with a dark edge, and only then is the line drawn, white-hot at its core. Current runs through it, all of it a function of the beat: lights chasing the rim, beads running the whole path of the sigil, an arc from each note to its letter as it sounds, and arcs round the rim on the kick. Reduced motion keeps the contrast and leaves out the current.
 
@@ -538,6 +538,10 @@ Press **?** for the in-app sheet.
 
 ---
 
+## Building on it
+
+**Start with [AGENTS.md](AGENTS.md).** Adding a sound engine: [docs/BUILDING-ENGINES.md](docs/BUILDING-ENGINES.md), and `node tools/new-engine.mjs <id> "<Name>"` gives you a working, tested one to begin from. Adding a visual style: [docs/BUILDING-VISUALS.md](docs/BUILDING-VISUALS.md).
+
 ## Architecture
 
 ```
@@ -577,6 +581,7 @@ index.html
 | `05o-visions.js` | §5o | `Visions`: the pixels and geometry of the full scenes (`swarm`, `abyss`, `aurora`, `storm`, `sanctum`, `arcade`), each with its own frozen deal; which strokes of the score bring lightning (`strikes`), and a bolt from its seed (`bolt`). Pure; no canvas |
 | `05i-flow.js` | §5i | `Flow`: where the body of a rite is (`loop`: its opening heard once, its ending once, what the passes go round). Pure. What each pass then plays is the DSP core's (`SigilDSP.passSpan`) |
 | `06-engine.js` | §6 | `Engine`: buses, FX, voices, lookahead scheduler, transport, ritual sounds |
+| `00-utils.js` `SoundEngines` | §0.9 | The registry of sound engines: every part of SIGIL asks it, and none names an engine. See `docs/BUILDING-ENGINES.md` |
 | `06d-framebuffer.js` | §6d | `Framebuffer`: retro rendering. A software framebuffer presenting the Canvas 2D interface: Bresenham lines, ordered dither, additive integers, 1-bit text. Pure but for two readers the browser answers |
 | `07-renderer.js` | §7 | `Renderer`: frame composition, the lit aether, the dust, wheel, rhythm polygons, pen, particles, burn |
 | `08-app.js` | §8 | `cast`, `performReduction`, HUD, controls, `exportSeal`, `toggleRecord`, `share`, `forget`, boot |
@@ -584,9 +589,12 @@ index.html
 ### Time model
 
 - The score is a flat, sorted array of events measured in **beats**.
-- `Engine.pump()` runs every 25 ms and books any event whose time falls inside a
-  short horizon (0.18 s, or 1.6 s when the tab is hidden) onto the `AudioContext`
-  clock.
+- The score is compiled into flat rows and sent to the audio thread, where the DSP
+  core starts each note on its exact sample. Nothing on the page schedules a note,
+  so a busy page cannot make the music late. Before a song starts, an understudy
+  (a silent second core) rehearses it, so that its first bars are not its first
+  compile. If the machine still falls behind, the worklet's governor sheds voices
+  and `Hooks 'stability'` steps the picture down, because the sound comes first.
 - `Engine.beatNow()` converts context time back to beats, subtracting
   `outputLatency` so Bluetooth headphones do not desynchronise the drawing.
 - The renderer never integrates its own time. It asks for the beat and draws that
@@ -792,10 +800,12 @@ This is the most important rule in the project.
 
 15. And the full scenes. Each deal draws from `stream(hash, 'visions:<name>')` in a frozen order; after that a frame is a function of (the deal, the Vision frame, the score, the audio it is handed), and no `Math.random`, clock or state from the last frame. Hand a scene the same audio and it is the same pixels, in any order. **The audio is the one thing measured and not written**, as in rule 14. A scene may work out its pixels on fewer frames under load, and it then shows the beat of those frames. Lightning falls on strokes of the score, kept by stateless noise (`Visions.strikes`), and lands where the movers stood at that stroke.
 
+16. And the engines. Each deals its macros and movers from streams of its own (`'<id>'`, `'motion:<id>'`, `'vision:<id>'`), so registering one moves nothing: `npm run engines` proves it, bit for bit. An engine's `index` is kept in patches and links: **for ever**. Two things on the audio thread exist only on the stage and can never reach a file. The understudy (§6b) rehearses a song silently in a core of its own before it starts, so that its first bars are not its first compile; the spec holds that it is not heard. The governor (`sigil-worklet.js`) sheds voices if the machine falls behind: a stage under pressure is thinner than a render, and a render is never told.
+
 `node tools/visual-check.mjs --out <dir>` runs the real app in headless Chromium, in software rendering, which is what a weak machine feels like: every style in every stage, with a screenshot and a frame rate for each (`--rung N`, `--craft retro`, `--settle S`, `--probe`, `--floor`).
 
 `npm run golden` pins all of the above. `npm run drums`, `npm run motion`,
-`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver`, `npm run voices`, `npm run arcade`, `npm run evolve`, `npm run vision`, `npm run visions` and `npm run framebuffer` check the invariants, and that with the kit's FX bypassed, Motion and
+`npm run style`, `npm run rite`, `npm run master`, `npm run flow`, `npm run deliver`, `npm run voices`, `npm run arcade`, `npm run evolve`, `npm run engines`, `npm run vision`, `npm run visions` and `npm run framebuffer` check the invariants, and that with the kit's FX bypassed, Motion and
 Evolution at zero and no master plan the engine is, to the sample, the engine before
 any of this existed. `npm run master` also holds the meter to BS.1770 reference tones,
 the limiter to its ceiling, and a finished render to the loudness it was asked for. `npm run deliver` checks the

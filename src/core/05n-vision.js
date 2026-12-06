@@ -67,7 +67,7 @@ const Vision = (() => {
   ];
 
   const famIndex = (fam) => { const i = FAMILIES.indexOf(fam); return i < 0 ? FLOW : i; };
-  const paramD = (name) => { const p = Motion.PARAMS[name] || Motion.ARCADE_PARAMS[name]; return p ? p.d : 1; };
+  const paramD = (name) => { const p = Motion.paramOf(name); return p ? p.d : 1; };
 
   /* ── §5n.1 DEAL: the part of a letter's picture that is the sigil's own ── */
 
@@ -79,8 +79,10 @@ const Vision = (() => {
    * @returns {{ petals, letters: {rate, lambda, phase, hand, lift}[] }}
    */
   function deal(sigil, variant = 0, arcade = false) {
-    const tag = arcade ? 'vision:arcade' : 'vision';
-    const key = sigil.hex + ':' + (variant | 0) + (arcade ? ':a' : '');
+    // `arcade`: false (the cube), true or 'arcade' (the arcade), or any other engine's id, each from a stream of its own
+    const id = arcade === true ? 'arcade' : arcade && arcade !== 'cube' ? arcade : '';
+    const tag = id ? `vision:${id}` : 'vision';
+    const key = sigil.hex + ':' + (variant | 0) + (id ? `:${id === 'arcade' ? 'a' : id}` : '');
     if (dealt.has(key)) return dealt.get(key);
     const R = stream(sigil.hash, variant ? `${tag}:${variant | 0}` : tag);
     const petals = R.int(3, 8), letters = [];
@@ -121,7 +123,7 @@ const Vision = (() => {
     return {
       auto: eng.auto, sections: eng.sections, ledger: eng.ledger || null, loop: eng.loop || null, song, sigil, total: song.total,
       motion: eng.params.motion ?? 1, evolve: eng.params.evolve ?? 0,
-      deal: deal(sigil, +key[1] || 0, key.includes('a')),
+      deal: deal(sigil, +key[1] || 0, eng.auto.engine || key.includes('a')),
     };
   }
 

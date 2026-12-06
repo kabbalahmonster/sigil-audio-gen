@@ -25,6 +25,8 @@
     "arcade": "node tests/arcade.spec.mjs",
     "arcade:quick": "node tests/arcade.spec.mjs --quick",
     "evolve": "node tests/evolve.spec.mjs",
+    "engines": "node --expose-gc tests/engines.spec.mjs",
+    "audio-bench": "node tools/audio-bench.mjs",
     "vision": "node tests/vision.spec.mjs",
     "visions": "node tests/visions.spec.mjs",
     "framebuffer": "node tests/framebuffer.spec.mjs",

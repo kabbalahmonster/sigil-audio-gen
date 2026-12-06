@@ -408,5 +408,7 @@ const VisionScenes = (() => {
     });
   }
 
-  return {};
+  // For a scene in a file of its own (docs/BUILDING-VISUALS.md).
+  return { scene, present, surface };
 })();
+if (typeof window !== 'undefined') window.VisionScenes = VisionScenes;

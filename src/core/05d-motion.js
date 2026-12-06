@@ -116,8 +116,28 @@ const Motion = (() => {
   };
   /** The two sets of movers: what each may move, which two say "the sound moving", how many may be awake. */
   const SETS = {
-    cube:   { PARAMS, NAMES, TONE: ['bright', 'wave'], tag: 'motion', maxActive: 6 },
-    arcade: { PARAMS: ARCADE_PARAMS, NAMES: Object.keys(ARCADE_PARAMS), TONE: ['aBright', 'aFm'], tag: 'motion:arcade', maxActive: 4 },
+    cube:   { id: 'cube', PARAMS, NAMES, TONE: ['bright', 'wave'], tag: 'motion', maxActive: 6, suffix: '', bakeTag: '' },
+    arcade: { id: 'arcade', PARAMS: ARCADE_PARAMS, NAMES: Object.keys(ARCADE_PARAMS), TONE: ['aBright', 'aFm'], tag: 'motion:arcade', maxActive: 4, suffix: ':a', bakeTag: '|a' },
+  };
+  /**
+   * The set of movers for an engine: `engine` is false (the cube), true (the arcade, as it has always been asked for), or an engine's id.
+   * A registered engine brings its own in its descriptor's `motion` { params, tone, maxActive }, dealt from a stream of its own, so no other
+   * engine's deal ever moves (docs/BUILDING-ENGINES.md).
+   */
+  function setOf(engine) {
+    if (!engine) return SETS.cube;
+    if (engine === true) return SETS.arcade;
+    if (SETS[engine]) return SETS[engine];
+    const d = typeof SoundEngines !== 'undefined' && SoundEngines.get(engine);
+    if (!d) return SETS.cube;
+    const m = d.motion;
+    return (SETS[engine] = { id: engine, PARAMS: m.params, NAMES: Object.keys(m.params), TONE: m.tone, tag: `motion:${engine}`, maxActive: m.maxActive || 6, suffix: `:${engine}`, bakeTag: `|${engine}` });
+  }
+  /** A mover's parameter, whichever engine's it is. */
+  const paramOf = (name) => {
+    for (const k in SETS) if (SETS[k].PARAMS[name]) return SETS[k].PARAMS[name];
+    if (typeof SoundEngines !== 'undefined') for (const d of SoundEngines.list()) if (d.motion.params[name]) return d.motion.params[name];
+    return null;
   };
 
   /** Gestures that only ever add (0…1): they are thrown or gathered, never pulled below rest. */
@@ -156,8 +176,8 @@ const Motion = (() => {
    *   src, srcB, sign, signB, depth, lo, hi, gain, morph, shift, latent, gate, kit, seed }
    */
   function deal(sigil, variant = 0, arcade = false) {
-    const set = arcade ? SETS.arcade : SETS.cube, { PARAMS, NAMES, TONE } = set;
-    const key = sigil.hex + ':' + (variant | 0) + (arcade ? ':a' : '');
+    const set = setOf(arcade), { PARAMS, NAMES, TONE } = set;
+    const key = sigil.hex + ':' + (variant | 0) + set.suffix;
     if (dealt.has(key)) return dealt.get(key);
 
     const R = stream(sigil.hash, variant ? `${set.tag}:${variant | 0}` : set.tag);
@@ -178,7 +198,7 @@ const Motion = (() => {
     const taken = new Set(), perFamily = {}, cap = Math.ceil(active / 2), lanes = [];
     // A gated parameter is only dealt to a sigil whose own patch has it on (a mover given a crusher
     // that is off would be a mover wasted). The sigil's nature decides, not the knobs of the moment.
-    const gritty = arcade || SoundDesign.derive(sigil.hash, 0).grit > 0;
+    const gritty = set.id !== 'cube' || SoundDesign.derive(sigil.hash, 0).grit > 0;
     const free = (k) => !taken.has(k) && (gritty || !PARAMS[k].gate);
     const lead = (k) => !!PARAMS[k].lead;
     // TONE: the filter and the wavetable (the arcade's brightness and FM depth): what "the sound moving" means
@@ -257,13 +277,13 @@ const Motion = (() => {
    * ⚠ THE ORDER OF DRAWS IS FROZEN, from a stream of its own: the deal itself never moves.
    */
   function evolutions(sigil, variant = 0, arcade = false) {
-    const set = arcade ? SETS.arcade : SETS.cube, { PARAMS, NAMES } = set;
-    const key = sigil.hex + ':' + (variant | 0) + (arcade ? ':a' : '');
+    const set = setOf(arcade), { PARAMS, NAMES } = set;
+    const key = sigil.hex + ':' + (variant | 0) + set.suffix;
     if (evolved.has(key)) return evolved.get(key);
 
     const base = deal(sigil, variant, arcade), n = base.length, nodes = sigil.nodes;
     const R = stream(sigil.hash, `${set.tag}:evolve:${variant | 0}`);
-    const gritty = arcade || SoundDesign.derive(sigil.hash, 0).grit > 0;
+    const gritty = set.id !== 'cube' || SoundDesign.derive(sigil.hash, 0).grit > 0;
     const fits = (k, i) => (gritty || !PARAMS[k].gate) && (i >= 2 || !!PARAMS[k].lead);
     const famOf = (ln) => FAMILY[CLASS[ln.letter] || 'fricative'];
     const reach = (ln) => ln.depth / (PARAMS[ln.name].d * RING_REACH[ln.ring]);   // the range a lane was given, against its parameter's own
@@ -409,8 +429,8 @@ const Motion = (() => {
    *   the same layout, set after set.
    */
   function bake(song, sigil, o = {}) {
-    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false, arcade = !!o.arcade, evo = o.evo !== false;
-    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}${arcade ? '|a' : ''}${evo ? '' : '|still'}`;
+    const variant = clamp(o.variant | 0, 0, 99), mute = o.mute | 0, kit = o.kit !== false, arcade = o.engine || !!o.arcade, evo = o.evo !== false;
+    const key = `${sigil.hex}|${variant}|${mute}|${kit ? 1 : 0}|${song.total}${setOf(arcade).bakeTag}${evo ? '' : '|still'}`;
     let per = baked.get(song.cfg);
     if (!per) baked.set(song.cfg, (per = new Map()));
     if (per.has(key)) return per.get(key);
@@ -435,7 +455,7 @@ const Motion = (() => {
     const curves = curvesOf(lanes), evoCurves = new Float32Array((all.length - 1) * n * 2 * len);
     for (let s = 1; s < all.length; s++) evoCurves.set(curvesOf(all[s]), (s - 1) * n * 2 * len);
 
-    const table = { key, n, step: STEP, len, lanes, curves, sets: all.length, evo, all, evoCurves };
+    const table = { key, n, step: STEP, len, lanes, curves, sets: all.length, evo, all, evoCurves, engine: setOf(arcade).id };
     if (per.size > 8) per.clear();
     per.set(key, table);
     return table;
@@ -454,7 +474,7 @@ const Motion = (() => {
     };
   }
 
-  return { STEP, PARAMS, NAMES, ARCADE_PARAMS, SOURCES, GESTURE, UNIPOLAR, LATENT, EVOLUTIONS, activeCount, deal, evolutions, gestures, bake, describe, toKnob };
+  return { setOf, paramOf, STEP, PARAMS, NAMES, ARCADE_PARAMS, SOURCES, GESTURE, UNIPOLAR, LATENT, EVOLUTIONS, activeCount, deal, evolutions, gestures, bake, describe, toKnob };
 })();
 
 if (typeof window !== 'undefined') window.Motion = Motion;

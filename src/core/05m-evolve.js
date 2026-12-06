@@ -203,7 +203,8 @@ const Evolve = (() => {
    * The Evolution itself is not in it: the core scales by it, so it can be turned while the rite plays.
    */
   function ledger(sigil, P, arcade = false) {
-    const A = params(P), engine = arcade ? 'arcade' : 'cube', tim = TIMBRE[engine];
+    // `arcade`: false (the cube), true (the arcade), or an engine's id. A registered engine brings its own colours in its descriptor's `evolve.timbre`.
+    const A = params(P), engine = arcade === true ? 'arcade' : arcade || 'cube', tim = timbreOf(engine);
     const key = [sigil.hex, engine, A.alg, A.rate, A.seed, A.timbre, A.mix, A.key, A.motion].join('|');
     if (ledgers.has(key)) return ledgers.get(key);
 
@@ -247,7 +248,14 @@ const Evolve = (() => {
     return { from: ALGOS[i0], to: ALGOS[(i0 + 1) % ALGOS.length], w, name: w < 0.12 ? ALGOS[i0].name : w > 0.88 ? ALGOS[(i0 + 1) % ALGOS.length].name : `${ALGOS[i0].name} → ${ALGOS[(i0 + 1) % ALGOS.length].name}` };
   }
 
-  return { BLOCKS, ALGOS, PARTS, TIMBRE, DEFAULTS, PART_DB, params, derive, ledger, message, read, standing, rateOf, chain };
+  /** The colours a pass can change, for an engine: what its ledger's genes are read as. */
+  function timbreOf(id) {
+    if (TIMBRE[id]) return TIMBRE[id];
+    const d = typeof SoundEngines !== 'undefined' && SoundEngines.get(id);
+    return (d && d.evolve && d.evolve.timbre) || TIMBRE.cube;
+  }
+
+  return { timbreOf, BLOCKS, ALGOS, PARTS, TIMBRE, DEFAULTS, PART_DB, params, derive, ledger, message, read, standing, rateOf, chain };
 })();
 
 if (typeof window !== 'undefined') window.Evolve = Evolve;

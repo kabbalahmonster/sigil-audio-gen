@@ -50,7 +50,7 @@ const EvolutionPanel = (() => {
     const e = live();
     if (e && e.ledger) return e.ledger;
     const P = patch();
-    return app.sigil && P ? Evolve.ledger(app.sigil, P, Sound.engine === 1) : null;
+    return app.sigil && P ? Evolve.ledger(app.sigil, P, Sound.engineId) : null;
   }
 
   /** Set a patch field, or let it go back to the sigil's own where it is set there. */

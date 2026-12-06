@@ -115,3 +115,48 @@ const Prefs = {
     catch { /* quota exceeded or storage disabled — intentionally ignored */ }
   },
 };
+
+/* ── §0.9 SOUND ENGINES: the registry ───────────────────────────────────────
+   The cube is built in. Every other engine is one descriptor, registered once, and the rest of SIGIL asks
+   this registry and never names an engine: the compiler, Motion, the ledger, Vision, the patch and the Sound
+   panel. See docs/BUILDING-ENGINES.md. Run `node tools/new-engine.mjs <id>` to start one; `npm run engines`
+   holds every registered engine to the contract.
+
+   `index` is the number kept in a patch and a shared link, so it is FOR EVER: never reuse or change one.
+   ─────────────────────────────────────────────────────────────────────────── */
+const SoundEngines = (() => {
+  const byId = new Map(), byIndex = new Map(), listeners = [];
+  const required = ['id', 'index', 'name', 'compile', 'section', 'liveNote', 'macros', 'motion'];
+  function register(d) {
+    for (const k of required) if (d[k] === undefined) throw new Error(`SoundEngines.register: "${d.id || '?'}" is missing "${k}" (docs/BUILDING-ENGINES.md)`);
+    if (!/^[a-z][a-z0-9]*$/.test(d.id) || d.id === 'cube') throw new Error(`SoundEngines.register: bad id "${d.id}"`);
+    if (!(d.index >= 1 && d.index <= 63) || d.index !== (d.index | 0)) throw new Error(`SoundEngines.register: "${d.id}" index must be a whole number from 1 to 63`);
+    if (byIndex.has(d.index) && byIndex.get(d.index).id !== d.id) throw new Error(`SoundEngines.register: index ${d.index} is taken by "${byIndex.get(d.index).id}"`);
+    byId.set(d.id, d); byIndex.set(d.index, d);
+    for (const fn of listeners) fn(d);
+    return d;
+  }
+  return {
+    register,
+    /** Be told of each engine, those already here first. For the tables that are filled in from them. */
+    onRegister(fn) { listeners.push(fn); for (const d of byId.values()) fn(d); },
+    /** By id or by index. Nothing for the cube, which is not a descriptor. */
+    get(x) { return (typeof x === 'number' ? byIndex.get(x) : byId.get(x)) || null; },
+    /** The engine a patch asks for, if it is here and can play (its voices loaded); otherwise null, and the cube plays. */
+    of(P) {
+      const d = P ? byIndex.get(P.engine | 0) : null;
+      return d && (!d.ready || d.ready()) ? d : null;
+    },
+    /** Every registered engine, in index order. */
+    list() { return [...byIndex.values()].sort((a, b) => a.index - b.index); },
+    /** Every engine's macros for a sigil: its defaults and its own derived values, all dealt from each engine's own stream. */
+    own(hash) {
+      let o = {};
+      for (const d of byIndex.values()) o = { ...o, ...d.macros.defaults, ...(d.macros.derive ? d.macros.derive(hash) : {}) };
+      return o;
+    },
+    /** Is this patch field one of an engine's macros? */
+    isMacro(k) { for (const d of byIndex.values()) if (k in d.macros.defaults && k !== 'engine') return true; return false; },
+  };
+})();
+if (typeof window !== 'undefined') window.SoundEngines = SoundEngines;

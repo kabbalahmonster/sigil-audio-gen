@@ -46,6 +46,8 @@ const SigilPlan = (() => {
     dPunch: 'DPUNCH', dDrive: 'DDRIVE', dSmash: 'DSMASH', dEcho: 'DECHO', dFilter: 'DFILTER',
     // the arcade's movers (05d ARCADE_PARAMS): its sound macros, in the section row its channels read at note-on
     aBright: 'BRIGHT', aFm: 'AFM', aPw: 'APW', aDrive: 'ADRIVE', aDecay: 'ADECAY', aSpace: 'ECHO' };
+  // (an engine's own movers say which column each moves, in its descriptor: `col` beside each of motion.params)
+  SoundEngines.onRegister((d) => { for (const [k, m] of Object.entries(d.motion.params)) if (m.col) LANE_COL[k] = m.col; });
   /** A row that is played only on some passes (05i's turnaround): the flag rides in the KIND's high bits (the core masks it off). */
   const WHEN = { wrap: 256, after: 512, end: 1024 };
   const TIMBRE = { glass: 0, reed: 1, koto: 2 };
@@ -75,14 +77,20 @@ const SigilPlan = (() => {
 
   /* ── Inputs from optional modules (all soft dependencies) ───────────── */
   /** The arcade's macros as the sigil deals them (05l), or nothing where the module is not here. */
-  const arcadeOwn = (sigil) => (typeof Arcade !== 'undefined' ? { ...Arcade.DEFAULTS, ...Arcade.derive(sigil.hash) } : {});
+  const enginesOwn = (sigil) => SoundEngines.own(sigil.hash);
   /** The sigil's own place on the ring of evolution algorithms (05m), or nothing where the module is not here. */
   const evolveOwn = (sigil) => (typeof Evolve !== 'undefined' ? Evolve.derive(sigil.hash) : {});
-  /** The arcade's macros in force, or null: the cube plays. Only where its engines are (a host without sigil-arcade.js keeps the cube). */
-  const arcadeOf = (spec) => (typeof Arcade !== 'undefined' && typeof SigilArcade !== 'undefined' && spec && Arcade.on(spec.P) ? Arcade.params(spec.P) : null);
+  const engineId = (spec) => { const e = engineOf(spec); return e ? e.desc.id : false; };
+  /** The engine a spec asks for, with its macros in force: { desc, macros }; or null, and the cube plays. Only where its voices are here. */
+  const engineOf = (spec) => {
+    const desc = spec ? SoundEngines.of(spec.P) : null;
+    return desc ? { desc, macros: desc.macros.params ? desc.macros.params(spec.P) : spec.P } : null;
+  };
+  /** The arcade's macros in force, or null. (For what asks after the arcade by name: nothing in the core does.) */
+  const arcadeOf = (spec) => { const e = engineOf(spec); return e && e.desc.id === 'arcade' ? e.macros : null; };
   function defaultSpec(sigil, song) {
     // The sigil's own patch, dressed by the song: a style's signature, a mood's values, an element's lean (SD.shape).
-    let P = SD.shape({ ...DEFAULTS, ...SD.derive(sigil.hash, 0), ...SD.drumFx(sigil.hash, 0), ...arcadeOwn(sigil), ...evolveOwn(sigil) }, song && song.cfg);
+    let P = SD.shape({ ...DEFAULTS, ...SD.derive(sigil.hash, 0), ...SD.drumFx(sigil.hash, 0), ...enginesOwn(sigil), ...evolveOwn(sigil) }, song && song.cfg);
     if (typeof Palette !== 'undefined') P = Palette.dress(P, Palette.finish(sigil, song && song.cfg, P), SD.FIELDS);   // the world's own colour (M11 does the same for the stage)
     return { P, cube: SD.tables(sigil, 0),
       variant: 0, arc: true, frozen: false, verb: true, vowels: null };
@@ -116,9 +124,9 @@ const SigilPlan = (() => {
     const n = song.sections.length;
     return song.sections.map((sec, si) => (spec.arc ? { ...spec.P, ...SD.arc(spec.P, sec, si, n) } : spec.P));
   }
-  function sectionsTable(song, sigil, spec, Ps, DS, arc) {
+  function sectionsTable(song, sigil, spec, Ps, DS, eng) {
     const out = new Float64Array(Ps.length * PSTRIDE);
-    const fxOn = DS.fx !== false && !arc;            // the panel's bypass: every D* column at rest (and the arcade has no use for the cube's kit chain)
+    const fxOn = DS.fx !== false && !eng;            // the panel's bypass: every D* column at rest (and the arcade has no use for the cube's kit chain)
     Ps.forEach((P, si) => {
       const o = si * PSTRIDE, sec = song.sections[si];
       const set = (k, v, d) => { out[o + PA[k]] = num(v, d); };
@@ -152,16 +160,7 @@ const SigilPlan = (() => {
         out[o + PA.DECHO] = clamp(num(P.dEcho, 0), 0, 1);
         out[o + PA.DTIME] = SD.ECHO_BEATS[clamp(Math.round(num(P.dTime, 2)), 0, SD.ECHO_BEATS.length - 1)];
       }
-      if (arc) {
-        /* The arcade is dry and clean: none of the cube's chorus, crusher, fold or drive. Its lead brightness is the BRIGHT column
-           (so the movers animate it), leaning as the rite's sound arc leans the cube's; its space is the echo. */
-        out[o + PA.BRIGHT] = clamp(arc.bright + (num(P.bright, 0.6) - num(spec.P.bright, 0.6)) * 0.6, 0, 1);
-        out[o + PA.CHORUS] = 0; out[o + PA.GRIT] = 0; out[o + PA.BITS] = 16; out[o + PA.HOLD] = 1;
-        out[o + PA.FOLD] = 0; out[o + PA.DRIVE] = 0;
-        out[o + PA.ECHO] = Arcade.space(spec.P).echo;
-        // the sound macros its channels read at each note's start: here, and not in the rows, so that the movers move them
-        out[o + PA.AFM] = arc.fm; out[o + PA.APW] = arc.pw; out[o + PA.ADRIVE] = arc.drive; out[o + PA.ADECAY] = arc.decay;
-      }
+      if (eng) eng.desc.section(out, o, { P, spec, macros: eng.macros, sec: song.sections[si], si, PA, num });
     });
     return out;
   }
@@ -625,6 +624,42 @@ const SigilPlan = (() => {
   const spbOf = (song) => num(song.spb, 60 / num(song.bpm, 90));
 
 
+  /**
+   * What a new engine's `compile` is handed, so that it writes rows the way every other part does. See docs/BUILDING-ENGINES.md.
+   *   eventsOf(score, lens)   the score, through the Live Lens if it is on: a list of events, each { beat, type, midi, vel, dur, bus, when, … }
+   *   writer(count)           put(ev, kind, bus, f) → the row's offset (seed, velocity, duration, and the turnaround's flag all written for you); finish() → { events, count }
+   *   rootAt, fold, mtof      where the harmony is (a kick tuned to the key), an octave folded into a range, midi to Hz
+   */
+  function engineTools() {
+    return {
+      EV, BUS, KIND, STRIDE, mtof, fold, rootAt, spbOf,
+      eventsOf(score, lens) {
+        const src = score.events, out = new Array(src.length);
+        for (let i = 0; i < src.length; i++) {
+          const raw = src[i];
+          let ev = lens ? LiveLens.map(raw, score) : raw;
+          if (raw.when && ev.when !== raw.when) ev = { ...ev, when: raw.when };
+          out[i] = ev;
+        }
+        return out;
+      },
+      writer(count) {
+        let out = new Float64Array((count + 8) * STRIDE), n = 0;
+        return {
+          get rows() { return out; },
+          put(ev, kind, bus, f) {
+            if ((n + 1) * STRIDE > out.length) { const g = new Float64Array(Math.ceil((out.length * 1.5) / STRIDE) * STRIDE + STRIDE); g.set(out); out = g; }
+            const o = n++ * STRIDE, flag = ev.when ? WHEN[ev.when] | 0 : 0;
+            out[o] = ev.beat; out[o + EV.KIND] = kind + flag; out[o + EV.BUS] = bus; out[o + EV.F] = f;
+            out[o + EV.VEL] = ev.vel ?? 0.8; out[o + EV.DUR] = ev.dur || 0.25; out[o + EV.SEED] = seedOf(ev);
+            return o;
+          },
+          finish() { return inOrder(out, n); },
+        };
+      },
+    };
+  }
+
   /* ── Motion ─────────────────────────────────────────────────────────── */
   /**
    * The movers as the core wants them: { key, n, step, len, lanes (Float64Array, ASTRIDE each),
@@ -637,7 +672,7 @@ const SigilPlan = (() => {
     // the arcade's movers are its own (its macros), dealt from a stream of their own: the cube's deal is untouched
     // mEvo 0: the movers do not evolve (one set, and the core lets no Evolution reach them)
     const P = spec.P, evo = num(P.mEvo, 1) !== 0;
-    const t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false, arcade: !!arcadeOf(spec), evo });
+    const t = Motion.bake(song, sigil, { variant: num(P.mVar, 0), mute: num(P.mMute, 0), kit: DS.fx !== false, engine: engineId(spec), evo });
     if (!t.packed) {
       // every set, one after another: lane s·n + j is lane j of set s (the core's EVOLUTION SETS)
       const L = new Float64Array(t.sets * t.n * ASTRIDE), C = new Float32Array(t.sets * t.n * 2 * t.len);
@@ -652,11 +687,11 @@ const SigilPlan = (() => {
       t.packed = L; t.packedCurves = C;
     }
     // meta is the deal (set 0); metaSets every set, for the interface to show the one a pass plays (SigilDSP.autoSetOf)
-    return { key: t.key, n: t.n, step: t.step, len: t.len, lanes: t.packed, curves: t.packedCurves, sets: t.sets, evo: evo ? 1 : 0,
+    return { engine: t.engine, key: t.key, n: t.n, step: t.step, len: t.len, lanes: t.packed, curves: t.packedCurves, sets: t.sets, evo: evo ? 1 : 0,
       meta: t.lanes, metaSets: t.all };
   }
   /** The ledger of the rite (05m): what each pass does to the sound. Null where the module is not here. */
-  const ledgerOf = (song, sigil, spec) => (typeof Evolve !== 'undefined' && sigil && spec ? Evolve.ledger(sigil, spec.P, !!arcadeOf(spec)) : null);
+  const ledgerOf = (song, sigil, spec) => (typeof Evolve !== 'undefined' && sigil && spec ? Evolve.ledger(sigil, spec.P, engineId(spec)) : null);
   const Evolve_msg = (L) => (L ? { n: L.n, data: L.data, lo: L.lo, hi: L.hi, gate: L.gate } : null);
   /** What is sent: the numbers only. (Not transferred: the page keeps reading the same arrays.) */
   const autoMsg = (a) => (a ? { n: a.n, step: a.step, len: a.len, lanes: a.lanes, curves: a.curves, sets: a.sets, evo: a.evo } : null);
@@ -675,35 +710,38 @@ const SigilPlan = (() => {
   function paletteOf(song, sigil, spec, on) {
     // (and only where the engines are: a host that has the palette but not sigil-voices.js would be given parts that make no sound)
     if (typeof Palette === 'undefined' || typeof SigilVoices === 'undefined' || on === false || !sigil || !spec) return null;
-    if (arcadeOf(spec)) return null;                  // the arcade plays every part: no palette is dealt
+    if (engineOf(spec)) return null;                  // an engine plays every part itself: no palette is dealt
     return Palette.resolve(sigil, song && song.cfg, spec.P);
   }
+  /** How an engine wants the hall: { send, size }. Without a word from it, the hall as it stands. */
+  const engineSpace = (spec) => { const e = engineOf(spec); return e ? (e.desc.space ? e.desc.space(spec) : { send: 1, size: 1 }) : null; };
   /** The hall a song and its palette ask for together: the element's size and damping, and the world's on top (or the arcade's Space). */
   function hallWith(song, pal, spec) {
     const h = hallOf(song), w = pal && !pal.classic ? pal.hall : null;
-    if (arcadeOf(spec)) return { size: num(h && h.size, 1) * Arcade.space(spec.P).size, damp: num(h && h.damp, 0) + 0.1 };
+    const es = engineSpace(spec);
+    if (es) return { size: num(h && h.size, 1) * es.size, damp: num(h && h.damp, 0) + 0.1 };
     if (!w) return h;
     return { size: num(h && h.size, 1) * num(w.size, 1), damp: num(h && h.damp, 0) + num(w.damp, 0) };
   }
-  const spaceWith = (song, pal, spec) => clamp(spaceOf(song) * (arcadeOf(spec) ? Arcade.space(spec.P).send : pal && !pal.classic ? num(pal.space, 1) : 1), 0, 3);
+  const spaceWith = (song, pal, spec) => { const es = engineSpace(spec); return clamp(spaceOf(song) * (es ? es.send : pal && !pal.classic ? num(pal.space, 1) : 1), 0, 3); };
 
   /** Compile a song. opts: { spec, lens, events:false (sections only), drums (settings override), flow (the passes go round the body), palette (false: the cube's voices only) } */
   function compile(song, sigil, opts = {}) {
     const spec0 = opts.spec || soundSpec(sigil, song);
     // (opts.arcade false: the cube, whatever the patch says; tests that pin the cube's rows)
     const spec = opts.arcade === false && spec0.P && spec0.P.engine ? { ...spec0, P: { ...spec0.P, engine: 0 } } : spec0;
-    const arc = arcadeOf(spec);
+    const eng = engineOf(spec);
     const Ps = patches(song, spec), DS = drumSettings(opts.drums), pal = paletteOf(song, sigil, spec, opts.palette);
     const loop = loopOf(song, opts.flow);
     // a pass that is followed by another turns: a fill into the body's start (05i). Played from a copy of the score.
     const score = loop && opts.turn !== false && typeof Flow !== 'undefined' && Flow.turnSong ? Flow.turnSong(song, sigil, loop) : song;
-    const p = { spec, Ps, sections: sectionsTable(song, sigil, spec, Ps, DS, arc), nSec: Ps.length, total: song.total,
-      auto: motionTable(song, sigil, spec, arc ? { ...DS, fx: false } : DS),
+    const p = { spec, Ps, sections: sectionsTable(song, sigil, spec, Ps, DS, eng), nSec: Ps.length, total: song.total,
+      auto: motionTable(song, sigil, spec, eng ? { ...DS, fx: false } : DS),
       motion: clamp(num(spec.P.motion, 1), 0, 2), evolve: clamp(num(spec.P.evolve, 0.5), 0, 1), loop,
-      pal, inst: pal && !pal.classic ? pal.table : null, arcade: arc, ev: ledgerOf(song, sigil, spec) };
+      pal, inst: pal && !pal.classic ? pal.table : null, soundEngine: eng, arcade: eng && eng.desc.id === 'arcade' ? eng.macros : null, ev: ledgerOf(song, sigil, spec) };
     if (opts.events !== false) {
       const lens = opts.lens ?? (typeof LiveLens !== 'undefined' && LiveLens.active());
-      Object.assign(p, arc ? compileArcade(score, sigil, spec, Ps, lens, DS, arc)
+      Object.assign(p, eng ? eng.desc.compile({ score, sigil, spec, Ps, lens, DS, macros: eng.macros, song, tools: engineTools() })
         : compileEvents(score, sigil, spec, Ps, lens, DS, pal && !pal.classic ? pal : null));
     }
     return p;
@@ -805,7 +843,7 @@ const SigilPlan = (() => {
     const p = compile(song, sigil);
     eng.auto = null;                                  // a new song: its table is always sent
     eng.pal = p.pal && !p.pal.classic ? p.pal : null;   // who plays it (05j): for the notes played by hand
-    eng.arcade = p.arcade;                              // or the arcade's macros, when it is the arcade that plays
+    eng.soundEngine = p.soundEngine;                    // or the engine that plays instead, with its macros
     eng.ledger = null;
     motionSync(eng, p); ledgerSync(eng, p);
     eng.post({ type: 'plan', events: p.events, count: p.count, sections: p.sections, nSec: p.nSec,
@@ -821,7 +859,7 @@ const SigilPlan = (() => {
     if (!eng || !eng.song || !hasApp() || !app.sigil) return;
     const p = compile(eng.song, app.sigil), msg = { type: 'plan', events: p.events, count: p.count, sections: p.sections,
       nSec: p.nSec, total: p.total, keep: true, loop: p.loop, inst: p.inst };
-    eng.pal = p.pal && !p.pal.classic ? p.pal : null; eng.arcade = p.arcade;
+    eng.pal = p.pal && !p.pal.classic ? p.pal : null; eng.soundEngine = p.soundEngine;
     if (motionSync(eng, p)) msg.auto = autoMsg(p.auto);
     if (ledgerSync(eng, p)) msg.ev = Evolve_msg(p.ev);
     eng.post(msg, [p.events.buffer, p.sections.buffer]);
@@ -843,7 +881,7 @@ const SigilPlan = (() => {
   /** Build one event row from named fields: {kind, bus, f, f0, dur (beats), vel, pan, aux, p:[P0…P5], seed}. */
   function row(o) {
     const r = new Float64Array(STRIDE);
-    r[EV.KIND] = KIND[o.kind] || 0; r[EV.BUS] = BUS[o.bus || 'fx'] ?? BUS.fx;
+    r[EV.KIND] = typeof o.kind === 'number' ? o.kind : KIND[o.kind] || 0; r[EV.BUS] = BUS[o.bus || 'fx'] ?? BUS.fx;
     r[EV.F] = o.f || 0; r[EV.F0] = o.f0 || 0; r[EV.DUR] = o.dur ?? 1; r[EV.VEL] = o.vel ?? 0.8;
     r[EV.PAN] = o.pan || 0; r[EV.AUX] = o.aux || 0;
     (o.p || []).forEach((x, i) => { if (i < 6) r[EV.P0 + i] = x; });
@@ -860,9 +898,11 @@ const SigilPlan = (() => {
     return r;
   }
   /** A played note (the keys, a click on a letter): the lead's instrument, when the palette has dealt one. */
-  function liveNote(midi, deg, vel, timbre, pal, arc) {
-    if (arc && typeof SigilArcade !== 'undefined') {
-      return row({ kind: 'ARC_FM', bus: 'fx', f: mtof(midi), dur: 0, vel, aux: 8 + 22 * arc.complex, p: [1, 1, 0.28, 0.45, 0.82, 1] });   // (the FM depth is the section's)
+  function liveNote(midi, deg, vel, timbre, pal, se) {
+    // `se`: the engine that is playing, { desc, macros } (bare macros are taken to be the arcade's)
+    const E = se && se.desc ? se : se && SoundEngines.get('arcade') ? { desc: SoundEngines.get('arcade'), macros: se } : null;
+    if (E && (!E.desc.ready || E.desc.ready())) {
+      return E.desc.liveNote(midi, deg, vel, timbre, E.macros, { row, mtof, BUS, KIND, EV, STRIDE });   // (the FM depth is the section's)
     }
     const d = pal && pal.roles && pal.roles.lead;
     if (d && d.engine !== 'cube') return palRow(d, 'lead', 'fx', midi, vel);
@@ -961,6 +1001,6 @@ const SigilPlan = (() => {
     compile, sendSong, replan, refreshSections, sendTables, sendReverb,
     soundSpec, defaultSpec, waveOffset, row, liveNote, auditionRows, renderJob, spectra, mixInfo, paletteOf, hallWith,
     spaceOf: (song, sigil) => { if (!sigil) return spaceOf(song); const sp = soundSpec(sigil, song); return spaceWith(song, paletteOf(song, sigil, sp), sp); },
-    arcadeOf, KIND, BUS, LANE_COL,
+    compileArcade, engineOf, engineTools, arcadeOf, KIND, BUS, LANE_COL,
   };
 })();

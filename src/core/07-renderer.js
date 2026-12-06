@@ -82,7 +82,7 @@ class Renderer {
         this._pen = null;            // pen-glow sprite (penSprite())
         this.fieldAmount = clamp(+Prefs.get('visual.field', 1), 0, 1.5);
         this.aetherScale = 1;
-        this.stage = Prefs.get('visual.stage', 'full') === 'contained' ? 'contained' : 'full';
+        this.stage = Prefs.get('visual.stage', 'contained') === 'full' ? 'full' : 'contained';
         this.stageT = this.stage === 'full' ? 1 : 0;   // 0 contained … 1 full; a display setting, and it never touches the music
         this.plateCv = null; this.edge = null;
         this.field = null;           // Vision's reading of this frame (05n); null when no rite is playing
